@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { resolveCombatSquare } from "../src/rules/current/combat.js";
+import {
+  type CommanderConfig,
+  Rng,
+  createInitialState,
+  edgeKey,
+} from "../src/rules/current/model.js";
+
+export const TEST_ROSTER: CommanderConfig[] = [
+  { id: "clara", name: "Clara Mercer", color: "Crimson", profile: "Saboteur" },
+  { id: "vance", name: "Vance Thorne", color: "Navy", profile: "Warhawk" },
+  { id: "orla", name: "Orla Finch", color: "Olive", profile: "Engineer" },
+  { id: "bram", name: "Bram Hale", color: "Khaki", profile: "Broker" },
+  { id: "ines", name: "Ines Vale", color: "Ivory", profile: "Ghost" },
+  { id: "dax", name: "Dax Rook", color: "Charcoal", profile: "Loyalist" },
+];
+
+describe("Combat resolver", () => {
+  it("resolves lethal K=0.30 combat and credits non-self kills + loot", () => {
+    const state = createInitialState(101, TEST_ROSTER);
+    const claraReg = state.regiments["clara_reg_1"]!;
+    const vanceReg = state.regiments["vance_reg_1"]!;
+    // Place Clara (18 soldiers) vs Vance (10 soldiers) on (2,2)
+    claraReg.x = 2; claraReg.y = 2; claraReg.soldiers = 18;
+    vanceReg.x = 2; vanceReg.y = 2; vanceReg.soldiers = 10; vanceReg.inventory.gold = 100;
+
+    const rng = Rng.fromSeed(7);
+    const res = resolveCombatSquare(state, { x: 2, y: 2 }, false, rng, new Map(), new Map());
+    assert.ok(res);
+    // With 18 vs 10 and K=0.30, Vance should be wiped within 5 rounds
+    assert.equal(state.regiments["vance_reg_1"], undefined);
+    assert.equal(state.players["vance"]!.alive, false);
+    assert.equal(state.players["clara"]!.kills, 10);
+    // Clara loots Vance's full 100 gold, minus her own casualty attrition drop
+    const claraEnd = state.regiments["clara_reg_1"]!;
+    const claraLost = 18 - claraEnd.soldiers;
+    const expectedGold = 50 - Math.floor(50 * (claraLost / 18)) + 100;
+    assert.equal(claraEnd.inventory.gold, expectedGold);
+  });
+
+  it("stops immediately on mutual ceasefire (STAND_DOWN)", () => {
+    const state = createInitialState(101, TEST_ROSTER);
+    const claraReg = state.regiments["clara_reg_1"]!;
+    const vanceReg = state.regiments["vance_reg_1"]!;
+    claraReg.x = 2; claraReg.y = 2;
+    vanceReg.x = 2; vanceReg.y = 2;
+
+    state.protocols["p_peace"] = {
+      id: "p_peace",
+      name: "Peace",
+      author: "clara",
+      version: 1,
+      retreat: "",
+      stand_down: "TRUE",
+      focus: "",
+      attack: "",
+    };
+    claraReg.protocolIds = ["p_peace"];
+    vanceReg.protocolIds = ["p_peace"];
+
+    const res = resolveCombatSquare(state, { x: 2, y: 2 }, false, Rng.fromSeed(1), new Map(), new Map());
+    assert.ok(res);
+    assert.equal(res.receipt.rounds.length, 1);
+    assert.equal(claraReg.soldiers, 10);
+    assert.equal(vanceReg.soldiers, 10);
+    // No strength drain on mutual ceasefire
+    assert.equal(claraReg.strength, 10);
+    assert.equal(vanceReg.strength, 10);
+  });
+
+  it("handles pinned retreat failure when walled in and prevents retreat ping-pong via visited_retreat_squares", () => {
+    const state = createInitialState(101, TEST_ROSTER);
+    const claraReg = state.regiments["clara_reg_1"]!;
+    const vanceReg = state.regiments["vance_reg_1"]!;
+    claraReg.x = 0; claraReg.y = 0;
+    vanceReg.x = 0; vanceReg.y = 0;
+
+    // Wall off both exits from (0,0): E (1,0) and S (0,1)
+    state.walls[edgeKey({ x: 0, y: 0 }, { x: 1, y: 0 })] = { hp: 30, active: true };
+    state.walls[edgeKey({ x: 0, y: 0 }, { x: 0, y: 1 })] = { hp: 30, active: true };
+
+    state.protocols["p_flee"] = {
+      id: "p_flee",
+      name: "Flee",
+      author: "clara",
+      version: 1,
+      retreat: "round >= 1",
+      stand_down: "",
+      focus: "",
+      attack: "",
+    };
+    claraReg.protocolIds = ["p_flee"];
+
+    const res = resolveCombatSquare(state, { x: 0, y: 0 }, false, Rng.fromSeed(5), new Map(), new Map());
+    assert.ok(res);
+    assert.equal(res.receipt.rounds[0]!.actions.find(a => a.uniform === "Crimson/Crimson")?.tier, "PINNED_RETREAT");
+    // Pinned Clara deals 0 damage -> Vance still has 10 soldiers
+    assert.equal(vanceReg.soldiers, 10);
+  });
+});

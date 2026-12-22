@@ -1,0 +1,25 @@
+{
+  "name": "turncoat",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "cd engine && node scripts/snapshot-rules.mjs && tsc",
+    "typecheck": "cd engine && node scripts/snapshot-rules.mjs && tsc --noEmit",
+    "test": "npm run build && node --test engine/dist/test/*.test.js",
+    "turncoat": "npm run build --silent && node engine/dist/src/cli.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.27.1",
+    "better-sqlite3": "^11.9.1",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
