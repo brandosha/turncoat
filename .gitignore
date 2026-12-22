@@ -1,0 +1,12 @@
+local/
+node_modules/
+engine/dist/
+engine/*.sqlite*
+
+# Keep episode notes and scripts in Git; media and generated files stay local.
+videos/episodes/**/*
+!videos/episodes/**/
+!videos/episodes/**/*.md
+!videos/episodes/.gitkeep
+
+.DS_Store
