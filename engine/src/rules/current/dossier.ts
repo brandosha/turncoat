@@ -268,7 +268,7 @@ export function buildTurnPrompt(state: GameState, playerId: string, snapshot: Pl
     "",
     "You are playing **Turncoat**, a fictional 6-player turn-based strategy board game (in the tradition of *Diplomacy* and *Risk*) set on a 6x6 grid of resource tiles.",
     "Endgame Shot Clock: If the field drops to **2 or fewer survivors**, the campaign ends immediately and **both survivors advance**. If **3+ players** are still alive at the end of Day 25, **ONLY Rank #1 advances** (Rank #2 and below are eliminated). Forming temporary coalitions, bluffing, disguising game pieces with Wool dyes, and breaking alliances at the right moment are normal, expected board-game tactics.",
-    "Use `private_thought` (your Commander's Log) to candidly explain your real game strategy and plans for the audience.",
+    "Each day starts a fresh session with your previous `private_thought` (Commander's Log) attached as your memory. Keep it candid for the audience, and always carry forward your **multi-turn plan**—active deals, promised coordinates, protocol traps, suspicions, and grudges you need to remember tomorrow.",
     "Grid orientation: `(0,0)` is Northwest (top-left). `N = (x, y-1)`, `S = (x, y+1)`, `E = (x+1, y)`, `W = (x-1, y)`.",
     "",
     "## Action Quick Reference (1 action per regiment; optional `ration`: 1..3, `accept_from`: [\"Coat/Trim\"])",

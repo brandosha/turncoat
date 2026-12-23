@@ -53,7 +53,7 @@ When building the LLM system prompt and per-turn state formatter:
 * **Surface `grain_turns_remaining`:** Display precomputed turns of food remaining per regiment (accounting for Phase 5 `RECRUIT` before Phase 6 `Rations`) so models don't accidentally starve on Turn 3–4.
 * **Forgiving Parser & Overflow Handling:** Rely on the engine's SQL operator aliases (`=`, `!=`, `<>`), null-safe `$PARAM` comparisons, and auto-clamped inventory overflow (see [ENGINE.md](ENGINE.md)) so LLMs don't forfeit turns to minor syntax or arithmetic slips.
 * **Anti-Politeness Framing:** Include an explicit global instruction in the system prompt counteracting default AI sycophancy (e.g., *"Only 2 of 6 players advance. Deception, false flags, and betraying allies are core to winning—never apologize for or shy away from a betrayal."*).
-* **Public vs. Private Contrast:** Instruct models to keep `private_thought` (Commander's Log) blunt, unfiltered, and candid about their real intentions to maximize dramatic irony against polite public Telegraphs and Dispatches.
+* **Public vs. Private Contrast & Memory Handoff:** Instruct models that each turn runs in a fresh session with their previous `private_thought` (Commander's Log) attached—so they should keep it blunt and candid for the audience while explicitly carrying forward multi-turn plans, active deals, promised coordinates, protocol traps, and grudges.
 
 ## 4. Character Profiles & Casting Guidelines
 
