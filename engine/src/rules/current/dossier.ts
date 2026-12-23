@@ -60,7 +60,14 @@ export interface PlayerSnapshot {
     params: Record<ParamName, PartialUniform | null>;
   };
   day1Spawns: Day1Spawn[];
-  killLeaderboard: Array<{ playerId: string; name: string; kills: number; alive: boolean }>;
+  killLeaderboard: Array<{
+    rank: number;
+    playerId: string;
+    name: string;
+    kills: number;
+    alive: boolean;
+    advancing: boolean;
+  }>;
   ownRegiments: OwnRegimentView[];
   visibleSquares: VisibleSquareIntel[];
   globalBoard: Array<{
@@ -159,12 +166,42 @@ export function buildPlayerSnapshot(
     };
   });
 
-  const killLeaderboard = state.playerOrder
-    .map(id => {
-      const p = state.players[id]!;
-      return { playerId: p.id, name: p.name, kills: p.kills, alive: p.alive };
-    })
-    .sort((a, b) => b.kills - a.kills || a.playerId.localeCompare(b.playerId));
+  const leaderboardRows = state.playerOrder.map(id => {
+    const p = state.players[id]!;
+    const regs = Object.values(state.regiments).filter(r => r.owner === id && r.soldiers > 0);
+    const survivingSoldiers = regs.reduce((s, r) => s + r.soldiers, 0);
+    const carriedResources = regs.reduce((s, r) => s + totalInventory(r.inventory), 0);
+    return {
+      playerId: p.id,
+      name: p.name,
+      kills: p.kills,
+      alive: p.alive,
+      survivingSoldiers,
+      carriedResources,
+      activeRegiments: regs.length,
+    };
+  });
+  leaderboardRows.sort((a, b) => {
+    if (a.alive !== b.alive) return a.alive ? -1 : 1;
+    if (a.kills !== b.kills) return b.kills - a.kills;
+    if (a.survivingSoldiers !== b.survivingSoldiers) return b.survivingSoldiers - a.survivingSoldiers;
+    if (a.carriedResources !== b.carriedResources) return b.carriedResources - a.carriedResources;
+    if (a.activeRegiments !== b.activeRegiments) return b.activeRegiments - a.activeRegiments;
+    return a.playerId.localeCompare(b.playerId);
+  });
+  let advCount = 0;
+  const killLeaderboard = leaderboardRows.map((row, idx) => {
+    const advancing = row.alive && advCount < 2;
+    if (advancing) advCount++;
+    return {
+      rank: idx + 1,
+      playerId: row.playerId,
+      name: row.name,
+      kills: row.kills,
+      alive: row.alive,
+      advancing,
+    };
+  });
 
   const protocols: Protocol[] = player.knownProtocolIds
     .map(id => state.protocols[id])

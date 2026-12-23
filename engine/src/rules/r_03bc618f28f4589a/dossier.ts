@@ -1,0 +1,259 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import {
+  DIRECTIONS,
+  MAX_DAYS,
+  type CombatReceipt,
+  type Day1Spawn,
+  type DeliveredDispatch,
+  type DeliveredTelegraph,
+  type GameState,
+  type Inventory,
+  type ParamName,
+  type PartialUniform,
+  type Protocol,
+  type TerrainType,
+  type Uniform,
+  coarseSupplyTier,
+  coordKey,
+  formatUniform,
+  getTile,
+  isWallActive,
+  maxInventory,
+  stepCoord,
+  totalInventory,
+} from "./model.js";
+
+export interface VisibleSquareIntel {
+  x: number;
+  y: number;
+  terrain: TerrainType;
+  exactSupply: number;
+  maxSupply: number;
+  otherUniforms: Record<string, { soldiers: number; last_actions: string[] }>;
+}
+
+export interface OwnRegimentView {
+  regiment_id: string;
+  x: number;
+  y: number;
+  soldiers: number;
+  strength: number;
+  ration: 1 | 2 | 3;
+  uniform: string;
+  inventory: Inventory;
+  inventory_used: number;
+  inventory_capacity: number;
+  grain_turns_remaining: number;
+  protocol_ids: string[];
+}
+
+export interface PlayerSnapshot {
+  day: number;
+  maxDays: number;
+  commander: {
+    id: string;
+    name: string;
+    color: string;
+    alive: boolean;
+    kills: number;
+    params: Record<ParamName, PartialUniform | null>;
+  };
+  day1Spawns: Day1Spawn[];
+  killLeaderboard: Array<{ playerId: string; name: string; kills: number; alive: boolean }>;
+  ownRegiments: OwnRegimentView[];
+  visibleSquares: VisibleSquareIntel[];
+  globalBoard: Array<{
+    x: number;
+    y: number;
+    terrain: TerrainType;
+    isCentralDepot: boolean;
+    coarseSupply: "Full" | "High" | "Med" | "Low" | "Empty";
+  }>;
+  walls: Record<string, { hp: number; active: boolean }>;
+  protocols: Protocol[];
+  inboxTelegraphs: DeliveredTelegraph[];
+  dispatches: DeliveredDispatch[];
+  combatReceipts: CombatReceipt[];
+  previousLog?: string;
+}
+
+export function loadRulesMarkdown(): string {
+  const path = fileURLToPath(new URL("../../../../rules/r_03bc618f28f4589a/RULES.md", import.meta.url));
+  return readFileSync(path, "utf8");
+}
+
+export function buildPlayerSnapshot(
+  state: GameState,
+  playerId: string,
+  previousPrivateThought?: string,
+): PlayerSnapshot {
+  const player = state.players[playerId];
+  if (!player) throw new Error(`Unknown commander: ${playerId}`);
+
+  const ownRegs = Object.values(state.regiments)
+    .filter(r => r.owner === playerId && r.soldiers > 0)
+    .sort((a, b) => a.id.localeCompare(b.id));
+
+  // Determine all visible squares (own squares + unwalled orthogonal neighbors)
+  const visibleKeys = new Set<string>();
+  for (const reg of ownRegs) {
+    visibleKeys.add(coordKey(reg.x, reg.y));
+    const here = { x: reg.x, y: reg.y };
+    for (const dir of DIRECTIONS) {
+      const adj = stepCoord(reg.x, reg.y, dir);
+      if (!adj) continue;
+      if (!isWallActive(state, here, adj)) {
+        visibleKeys.add(coordKey(adj.x, adj.y));
+      }
+    }
+  }
+
+  const visibleSquares: VisibleSquareIntel[] = [...visibleKeys]
+    .map(k => {
+      const [xs, ys] = k.split(",");
+      return { x: Number(xs), y: Number(ys) };
+    })
+    .sort((a, b) => (a.y !== b.y ? a.y - b.y : a.x - b.x))
+    .map(({ x, y }) => {
+      const tile = getTile(state, x, y);
+      const otherUniforms: Record<string, { soldiers: number; last_actions: string[] }> = {};
+      for (const reg of Object.values(state.regiments)) {
+        if (reg.soldiers <= 0 || reg.owner === playerId) continue;
+        if (reg.x !== x || reg.y !== y) continue;
+        const uKey = formatUniform(reg.uniform);
+        const bucket = otherUniforms[uKey] ?? { soldiers: 0, last_actions: [] };
+        bucket.soldiers += reg.soldiers;
+        const lastAct = state.lastTurnActions[reg.id];
+        if (lastAct && !bucket.last_actions.includes(lastAct)) {
+          bucket.last_actions.push(lastAct);
+          bucket.last_actions.sort();
+        }
+        otherUniforms[uKey] = bucket;
+      }
+      return {
+        x,
+        y,
+        terrain: tile.terrain,
+        exactSupply: tile.supply,
+        maxSupply: tile.maxSupply,
+        otherUniforms,
+      };
+    });
+
+  const ownRegiments: OwnRegimentView[] = ownRegs.map(reg => {
+    const dailyGrain = reg.soldiers * reg.ration;
+    return {
+      regiment_id: reg.id,
+      x: reg.x,
+      y: reg.y,
+      soldiers: reg.soldiers,
+      strength: reg.strength,
+      ration: reg.ration,
+      uniform: formatUniform(reg.uniform),
+      inventory: { ...reg.inventory },
+      inventory_used: totalInventory(reg.inventory),
+      inventory_capacity: maxInventory(reg.soldiers),
+      grain_turns_remaining: dailyGrain > 0 ? Math.floor(reg.inventory.grain / dailyGrain) : 0,
+      protocol_ids: [...reg.protocolIds],
+    };
+  });
+
+  const killLeaderboard = state.playerOrder
+    .map(id => {
+      const p = state.players[id]!;
+      return { playerId: p.id, name: p.name, kills: p.kills, alive: p.alive };
+    })
+    .sort((a, b) => b.kills - a.kills || a.playerId.localeCompare(b.playerId));
+
+  const protocols: Protocol[] = player.knownProtocolIds
+    .map(id => state.protocols[id])
+    .filter((p): p is Protocol => p !== undefined)
+    .map(p => ({ ...p }));
+
+  const inboxTelegraphs = state.deliveredTelegraphs.filter(t => t.to === playerId);
+  const dispatches = [...state.deliveredDispatches];
+
+  // Combat receipts are anonymous by uniform; share all receipts from squares currently visible or where player fought
+  // (Per RULES.md, combat receipts never reveal owner or regiment_id.)
+  const combatReceipts = state.lastTurnCombatReceipts.map(r => structuredClone(r));
+
+  const snapshot: PlayerSnapshot = {
+    day: state.day,
+    maxDays: MAX_DAYS,
+    commander: {
+      id: player.id,
+      name: player.name,
+      color: player.color,
+      alive: player.alive,
+      kills: player.kills,
+      params: structuredClone(player.params),
+    },
+    day1Spawns: state.day1Spawns.map(s => ({ ...s, uniform: { ...s.uniform }, coord: { ...s.coord } })),
+    killLeaderboard,
+    ownRegiments,
+    visibleSquares,
+    globalBoard: state.board.map(t => ({
+      x: t.x,
+      y: t.y,
+      terrain: t.terrain,
+      isCentralDepot: t.isCentralDepot,
+      coarseSupply: coarseSupplyTier(t.supply, t.maxSupply),
+    })),
+    walls: Object.fromEntries(
+      Object.entries(state.walls)
+        .filter(([, w]) => w.hp > 0)
+        .map(([k, w]) => [k, { hp: w.hp, active: w.active }]),
+    ),
+    protocols,
+    inboxTelegraphs,
+    dispatches,
+    combatReceipts,
+  };
+
+  const prevLog = previousPrivateThought ?? (state.day === 1 ? player.initialLog : undefined);
+  if (prevLog !== undefined) {
+    snapshot.previousLog = prevLog;
+  }
+
+  return snapshot;
+}
+
+export function buildTurnPrompt(state: GameState, playerId: string, snapshot: PlayerSnapshot): string {
+  const player = state.players[playerId]!;
+  return [
+    "# Turncoat — Turn-Based Strategy Board Game (Daily Turn Briefing)",
+    "",
+    "You are playing **Turncoat**, a fictional 6-player turn-based strategy board game (in the tradition of *Diplomacy* and *Risk*) set on a 6x6 grid of resource tiles.",
+    "Only the **Top 2 of 6** players advance at the end of the 25-day match, so forming temporary coalitions, bluffing, disguising game pieces with Wool dyes, and breaking alliances at the right moment are normal, expected board-game tactics.",
+    "Use `private_thought` (your Commander's Log) to candidly explain your real game strategy and plans for the audience.",
+    "Grid orientation: `(0,0)` is Northwest (top-left). `N = (x, y-1)`, `S = (x, y+1)`, `E = (x+1, y)`, `W = (x-1, y)`.",
+    "",
+    "## Action Quick Reference (1 action per regiment; optional `ration`: 1..3, `accept_from`: [\"Coat/Trim\"])",
+    "- `HARVEST` | `RECOVER`",
+    "- `MOBILIZE`: `{ dir: \"N\"|\"S\"|\"E\"|\"W\"|\"stay\" }`",
+    "- `BUILD_WALL` / `BREACH_WALL`: `{ edge: \"N\"|\"S\"|\"E\"|\"W\" }`",
+    "- `RECRUIT`: `{ count: 1..10 }` (20 Gold/soldier)",
+    "- `CHANGE_UNIFORM`: `{ coat, trim }` (5 Wool/soldier per changed component)",
+    "- `SPLIT`: `{ soldiers: >=1, resources?: { stone, gold, grain, wool } }` (40 Gold)",
+    "- `TRANSFER`: `{ target_regiment_id | target_uniform, soldiers?, resources? }`",
+    "- `DRAFT_PROTOCOL`: `{ name, tiers: { retreat?, stand_down?, focus?, attack? } }` (80 Gold + 40 Wool)",
+    "- `PATCH_PROTOCOL`: `{ protocol_id, tiers: { ... } }` (40 Gold + 20 Wool, author-only)",
+    "- `ADOPT_PROTOCOL`: `{ protocol_ids: [...] }`",
+    "",
+    "## Your Character Persona",
+    player.profile,
+    "",
+    snapshot.previousLog ? `## Your Previous Commander's Log\n${snapshot.previousLog}\n` : "",
+    "## Current Day Game State (JSON)",
+    "```json",
+    JSON.stringify(snapshot, null, 2),
+    "```",
+    "",
+    "Submit a single valid JSON turn payload matching the Turncoat Turn Submission Schema.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+export type { Uniform };

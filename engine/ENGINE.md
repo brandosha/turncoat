@@ -49,6 +49,6 @@ At the end of Phase 7, the engine emits a per-player state payload containing:
 * **Fog-of-War Vision:** For every square occupied by or unwalled-adjacent to an own regiment: exact numeric `supply` and non-own uniform aggregates formatted as:
   `"(2,3): { 'Crimson/Khaki': { soldiers: 18, last_actions: ['HARVEST', 'RECRUIT'] }, 'Navy/Charcoal': { soldiers: 7, last_actions: ['BREACH_WALL'] } }"`
 * **Own Regiment Telemetry:** Full state for each own regiment plus a precomputed **`grain_turns_remaining`** helper field (based on current `soldiers * ration`) to reduce arithmetic mistakes.
-* **Public Kill Leaderboard:** `Total Enemy Soldiers Killed` by player name (never revealing uniforms).
+* **Public Kill Leaderboard:** `Total Enemy Soldiers Killed`, live projected `rank`, and `advancing` (`Top 2`) status by commander name (never revealing uniforms or exact enemy soldier/resource counts).
 * **Combat Receipts:** Participating uniforms, triggered protocol tiers, per-round tactical rolls, per-regiment kill counts, casualties, retreats, strength drains, and loot payouts.
 * **Communications & Synced Protocols:** Delivered Telegraphs, public Dispatches, and the player's current `protocols` library (silently reflecting any `PATCH_PROTOCOL` version/formula updates).

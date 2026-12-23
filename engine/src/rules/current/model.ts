@@ -24,6 +24,7 @@ export const INVENTORY_CAPACITY_PER_SOLDIER = 50;
 export const WALL_MAX_HP = 50;
 export const WALL_ACTIVE_HP = 25;
 export const WALL_STONE_PER_HP = 2;
+export const WALL_MASS_MULTIPLIER = 2.4;
 export const RECRUIT_GOLD_COST = 20;
 export const RECRUIT_MAX_PER_TURN = 10;
 export const SPLIT_GOLD_COST = 40;

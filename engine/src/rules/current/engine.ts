@@ -19,6 +19,7 @@ import {
   TERRAIN_TO_RESOURCE,
   UNIFORM_WOOL_PER_COMPONENT,
   WALL_ACTIVE_HP,
+  WALL_MASS_MULTIPLIER,
   WALL_MAX_HP,
   WALL_STONE_PER_HP,
   type CombatReceipt,
@@ -279,7 +280,7 @@ export function resolveTurn(
     if (!adj) continue;
     const ek = edgeKey({ x: reg.x, y: reg.y }, adj);
     const wall = state.walls[ek] ?? { hp: 0, active: false };
-    const mass = Math.max(1, Math.floor(reg.soldiers * strMult(reg.strength)));
+    const mass = Math.max(1, Math.floor(reg.soldiers * WALL_MASS_MULTIPLIER * strMult(reg.strength)));
     const needed = Math.max(0, WALL_MAX_HP - wall.hp);
     const affordable = Math.floor(reg.inventory.stone / WALL_STONE_PER_HP);
     const added = Math.min(mass, needed, affordable);
@@ -302,7 +303,7 @@ export function resolveTurn(
     const ek = edgeKey({ x: reg.x, y: reg.y }, adj);
     const wall = state.walls[ek];
     if (!wall || wall.hp <= 0) continue;
-    const dmg = Math.max(1, Math.floor(reg.soldiers * strMult(reg.strength)));
+    const dmg = Math.max(1, Math.floor(reg.soldiers * WALL_MASS_MULTIPLIER * strMult(reg.strength)));
     wall.hp = Math.max(0, wall.hp - dmg);
     if (wall.hp === 0) wall.active = false;
     emit("phase2c", "breach_wall", { regimentId: reg.id, edge: ek, damage: dmg, hp: wall.hp, active: wall.active });

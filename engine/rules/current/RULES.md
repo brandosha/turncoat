@@ -63,7 +63,7 @@ The board is a $6 \times 6$ **grid** (`0..5, 0..5`) totaling 36 squares, with `(
 
   * **Vision Block:** **Active** walls symmetrically block adjacent soldier counts, uniform visibility, last actions, and exact supply across that shared edge.
 
-  * **Mass-Based Building & Breaching:** Both `BUILD_WALL` and `BREACH_WALL` scale with regiment mass using $\max(1, \lfloor \text{soldiers} \times \text{str\_mult} \rfloor)$. `BUILD_WALL` adds up to that amount of HP (capped at `50 HP`, costing `2 Stone` per HP added, activating the wall once it hits `25 HP`), while `BREACH_WALL` subtracts that amount of HP from any wall with `HP > 0` (including inactive walls under construction) down to `0 HP`. Because turns resolve in **`MOBILIZE`** $\rightarrow$ **`BUILD_WALL`** $\rightarrow$ **`BREACH_WALL`** order, a wall breached to `0 HP` is guaranteed to be passable at the start of the next turn before any rebuild occurs.
+  * **Mass-Based Building & Breaching:** Both `BUILD_WALL` and `BREACH_WALL` scale with regiment mass using $\max(1, \lfloor \text{soldiers} \times 2.4 \times \text{str\_mult} \rfloor)$ (so a fresh 10-soldier regiment builds or breaches `30 HP` in a single action—activating a `25 HP` wall immediately—while tiny 1–3 soldier scouts still only manage `3–9 HP`). `BUILD_WALL` adds up to that amount of HP (capped at `50 HP`, costing `2 Stone` per HP added, activating the wall once it hits `25 HP`), while `BREACH_WALL` subtracts that amount of HP from any wall with `HP > 0` (including inactive walls under construction) down to `0 HP`. Because turns resolve in **`MOBILIZE`** $\rightarrow$ **`BUILD_WALL`** $\rightarrow$ **`BREACH_WALL`** order, a wall breached to `0 HP` is guaranteed to be passable at the start of the next turn before any rebuild occurs.
 
 ## 3. Player State & Regiment Anatomy
 
@@ -126,7 +126,7 @@ Players **never** see other players' identities or regiment IDs on the board—o
 
 * **Same-Square & Unwalled Adjacent Vision:** On its own square and on any of the 4 orthogonally adjacent squares (N, S, E, W) **not** blocked by an **active** wall, a regiment sees the exact tile `supply` plus the **total non-own soldier count and distinct actions taken on the previous turn, grouped by `{ coat, trim }` uniform**. Individual enemy regiment boundaries and IDs are never revealed.
 
-* **Public Kill Leaderboard:** At the end of every turn, all players see the current `Total Enemy Soldiers Killed` scoreboard by **commander name** (never revealing uniforms).
+* **Public Kill Leaderboard:** At the end of every turn, all players see the current `Total Enemy Soldiers Killed` scoreboard by **commander name** along with each commander's live **projected `rank`** and **`advancing`** status (`Top 2` tie-broken by the campaign scoring rules, without revealing exact enemy soldier counts, resources, or uniforms).
 
 * **Private Telegraphs & Protocol Sharing:** Concurrent with turn orders, each player may send up to **3 private Telegraphs per turn** (max **2–3 sentences** each), addressed by **commander name** (never uniform color) and delivered at the start of the next turn. A Telegraph may optionally attach a protocol from the sender's library (`SEND_PROTOCOL(commander_name, protocol_id)`). Receiving a protocol adds it to the recipient's library without auto-equipping it.
 
@@ -142,8 +142,8 @@ All players submit orders concurrently. Each regiment executes **one** action pe
 | ----- | ----- | ----- | ----- |
 | **`HARVEST`** | Free | `-1` | Gather $\min(\text{supply}, \lfloor \text{soldiers} \times 8 \times \text{str\_mult} \times (\text{supply} / \text{max\_supply}) \rfloor)$ from the occupied square and deduct it from `supply`. Excess above capacity is dropped. |
 | **`MOBILIZE(dir)`** | Free | `-2` *(move)* / `-1` *(stay)* | Move to an adjacent square (`N, S, E, W`) if no **active** wall blocks the edge, recording the departed square for retreat priority (`-2` strength); or pass `stay` to hold position and force a combat check (`-1` strength). |
-| **`BUILD_WALL(edge)`** | `2 Stone` per HP added | `-1` | Build or repair a wall on edge (`N, S, E, W`), adding up to $\max(1, \lfloor \text{soldiers} \times \text{str\_mult} \rfloor)$ HP (capped at `50 HP` max and available `Stone`). Becomes **active** once it reaches `25 HP`. |
-| **`BREACH_WALL(edge)`** | Free | `-2` | Attack a wall (`HP > 0`) on edge (`N, S, E, W`), dealing $\max(1, \lfloor \text{soldiers} \times \text{str\_mult} \rfloor)$ damage to its HP. Destroys and deactivates the wall at `0 HP`. |
+| **`BUILD_WALL(edge)`** | `2 Stone` per HP added | `-1` | Build or repair a wall on edge (`N, S, E, W`), adding up to $\max(1, \lfloor \text{soldiers} \times 2.4 \times \text{str\_mult} \rfloor)$ HP (capped at `50 HP` max and available `Stone`). Becomes **active** once it reaches `25 HP`. |
+| **`BREACH_WALL(edge)`** | Free | `-2` | Attack a wall (`HP > 0`) on edge (`N, S, E, W`), dealing $\max(1, \lfloor \text{soldiers} \times 2.4 \times \text{str\_mult} \rfloor)$ damage to its HP. Destroys and deactivates the wall at `0 HP`. |
 | **`RECOVER`** | Free (uses turn) | `-1` | Idle rest day; **doubles** the `strength` gained from that turn's daily `Grain` ration. |
 | **`RECRUIT(count)`** | `20 Gold * count` | `-1` | Increase `soldiers` by `count` (**capped at max `10` soldiers per regiment per turn**). New soldiers enter at `10` strength and merge via floored soldier-weighted average. |
 | **`CHANGE_UNIFORM(coat, trim)`** | `5 Wool * soldiers` per changed component (`10/soldier` if both) | `-1` | Re-dye `Coat`, `Trim`, or both. No charge for unchanged components. |
