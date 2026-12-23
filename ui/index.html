@@ -1,0 +1,661 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Turncoat — Campaign Viewer</title>
+  <style>
+    :root {
+      --bg: #111317;
+      --panel: #181c23;
+      --panel-2: #20252f;
+      --border: #2c3340;
+      --text: #e6e8ec;
+      --muted: #8f98a8;
+      --accent: #e0a94c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 16px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    header h1 {
+      font-size: 16px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin: 0 8px 0 0;
+      color: var(--accent);
+    }
+    select, button, input[type="range"] {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 13px;
+    }
+    button { cursor: pointer; }
+    button:hover:not(:disabled) { border-color: var(--accent); }
+    button:disabled { opacity: 0.4; cursor: default; }
+    .day-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-left: auto;
+    }
+    .day-label {
+      font-weight: 600;
+      min-width: 72px;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+    .meta-pill {
+      font-size: 12px;
+      color: var(--muted);
+      background: var(--panel-2);
+      padding: 4px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+    }
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(480px, 640px) 1fr;
+      gap: 14px;
+      padding: 14px 16px;
+      overflow: hidden;
+    }
+    .board-col {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-height: 0;
+    }
+    .board-wrap {
+      display: grid;
+      grid-template-columns: 22px repeat(6, 1fr);
+      grid-template-rows: 20px repeat(6, 1fr);
+      gap: 4px;
+      aspect-ratio: 1 / 1;
+      max-height: calc(100vh - 150px);
+      width: 100%;
+    }
+    .axis-label {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .tile {
+      position: relative;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      cursor: pointer;
+      overflow: hidden;
+      transition: border-color 0.12s;
+    }
+    .tile:hover, .tile.selected { border-color: var(--accent); }
+    .tile.terrain-Field { background: #18231a; }
+    .tile.terrain-Mine { background: #262117; }
+    .tile.terrain-Quarry { background: #1e2128; }
+    .tile.terrain-Pasture { background: #1a2425; }
+    .tile.depot { box-shadow: inset 0 0 0 1px rgba(224, 169, 76, 0.45); }
+    .tile-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 10px;
+      color: var(--muted);
+      line-height: 1;
+    }
+    .tile-badges { display: flex; gap: 3px; align-items: center; }
+    .cap-badge {
+      font-size: 9px;
+      padding: 1px 4px;
+      border-radius: 3px;
+      background: rgba(255,255,255,0.08);
+      color: #fff;
+      font-weight: 600;
+    }
+    .cap-badge.captured { opacity: 0.45; text-decoration: line-through; }
+    .tile-regs {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      margin: 2px 0;
+      z-index: 2;
+    }
+    .reg-chip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 2px 5px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 2px solid transparent;
+      text-shadow: 0 1px 2px rgba(0,0,0,0.7);
+      line-height: 1.15;
+    }
+    .reg-chip .sub { font-size: 9px; opacity: 0.9; font-weight: 500; }
+    .tile-foot {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 10px;
+      color: var(--muted);
+    }
+    .wall {
+      position: absolute;
+      z-index: 3;
+      pointer-events: none;
+    }
+    .wall.N { top: 0; left: 4px; right: 4px; height: 4px; }
+    .wall.S { bottom: 0; left: 4px; right: 4px; height: 4px; }
+    .wall.W { left: 0; top: 4px; bottom: 4px; width: 4px; }
+    .wall.E { right: 0; top: 4px; bottom: 4px; width: 4px; }
+    .wall.active { background: #f59e0b; }
+    .wall.partial { background: repeating-linear-gradient(45deg, #92400e, #92400e 4px, transparent 4px, transparent 8px); }
+    .tile-detail {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 12px;
+      color: var(--muted);
+      min-height: 44px;
+    }
+    .tile-detail strong { color: var(--text); }
+
+    .side-col {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    table.lb {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    table.lb th, table.lb td {
+      text-align: left;
+      padding: 4px 6px;
+      border-bottom: 1px solid rgba(255,255,255,0.05);
+    }
+    table.lb th { color: var(--muted); font-weight: 500; font-size: 11px; }
+    table.lb tr.dead { opacity: 0.45; }
+    .swatch {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 2px;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+    .tabs {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .tab-btn {
+      padding: 5px 10px;
+      font-size: 12px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--muted);
+    }
+    .tab-btn.active {
+      color: var(--text);
+      border-color: var(--accent);
+      background: rgba(224, 169, 76, 0.12);
+    }
+    .feed-card {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .feed-body {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-right: 4px;
+    }
+    .item {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .item.combat { border-color: #ef4444; background: rgba(239, 68, 68, 0.08); }
+    .item.capital { border-color: var(--accent); background: rgba(224, 169, 76, 0.09); }
+    .item-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .item-head strong { color: var(--text); }
+    .empty { color: var(--muted); font-size: 12px; padding: 12px 4px; }
+    .pre { white-space: pre-wrap; }
+    @media (max-width: 980px) {
+      body { height: auto; overflow: auto; }
+      main { grid-template-columns: 1fr; overflow: visible; }
+      .board-wrap { max-height: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Turncoat</h1>
+    <select id="runSelect"></select>
+    <span id="runMeta" class="meta-pill"></span>
+    <div class="day-controls">
+      <button id="prevBtn">← Prev</button>
+      <input id="daySlider" type="range" min="1" max="1" value="1" />
+      <span id="dayLabel" class="day-label">Day 1</span>
+      <button id="nextBtn">Next →</button>
+      <button id="refreshBtn" title="Reload from database">Refresh</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="board-col">
+      <div id="board" class="board-wrap"></div>
+      <div id="tileDetail" class="tile-detail">Click any tile to inspect its supply, regiments, and inventory.</div>
+    </section>
+
+    <section class="side-col">
+      <div class="card">
+        <table class="lb">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Commander</th>
+              <th>Score</th>
+              <th>Kills</th>
+              <th>Caps</th>
+              <th>Troops</th>
+            </tr>
+          </thead>
+          <tbody id="leaderboard"></tbody>
+        </table>
+      </div>
+
+      <div class="card feed-card">
+        <div class="tabs">
+          <button class="tab-btn active" data-tab="events">Events &amp; Combat</button>
+          <button class="tab-btn" data-tab="dispatches">Dispatches</button>
+          <button class="tab-btn" data-tab="telegraphs">Telegraphs</button>
+          <button class="tab-btn" data-tab="logs">Logs</button>
+        </div>
+        <div id="feed" class="feed-body"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const COLORS = {
+      Crimson:  { bg: "#991b1b", fg: "#fff", border: "#f87171" },
+      Navy:     { bg: "#1e3a8a", fg: "#fff", border: "#60a5fa" },
+      Olive:    { bg: "#3f6212", fg: "#fff", border: "#a3e635" },
+      Khaki:    { bg: "#856c2a", fg: "#fff", border: "#facc15" },
+      Ivory:    { bg: "#d6d3c9", fg: "#111", border: "#ffffff" },
+      Charcoal: { bg: "#374151", fg: "#fff", border: "#9ca3af" },
+    };
+
+    const TERRAIN_SHORT = { Field: "Fld", Mine: "Mine", Quarry: "Qry", Pasture: "Pst" };
+
+    let runs = [];
+    let currentRun = null;
+    let currentDay = 1;
+    let currentData = null;
+    let activeTab = "events";
+    let selectedCoord = null;
+
+    const elRunSelect = document.getElementById("runSelect");
+    const elRunMeta = document.getElementById("runMeta");
+    const elSlider = document.getElementById("daySlider");
+    const elDayLabel = document.getElementById("dayLabel");
+    const elPrev = document.getElementById("prevBtn");
+    const elNext = document.getElementById("nextBtn");
+    const elBoard = document.getElementById("board");
+    const elTileDetail = document.getElementById("tileDetail");
+    const elLeaderboard = document.getElementById("leaderboard");
+    const elFeed = document.getElementById("feed");
+
+    function esc(s) {
+      return String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+    }
+
+    function colorStyle(color) {
+      return COLORS[color] || { bg: "#4b5563", fg: "#fff", border: "#9ca3af" };
+    }
+
+    async function loadRuns(preserveRun = false) {
+      const res = await fetch("/api/runs");
+      const json = await res.json();
+      runs = json.runs || [];
+      elRunSelect.innerHTML = runs
+        .map((r) => `<option value="${esc(r.run_id)}">${esc(r.run_id)} (Day ${r.current_day}${r.finished ? ", Finished" : ""})</option>`)
+        .join("");
+      if (!runs.length) return;
+      if (preserveRun && currentRun && runs.some((r) => r.run_id === currentRun.run_id)) {
+        currentRun = runs.find((r) => r.run_id === currentRun.run_id);
+        elRunSelect.value = currentRun.run_id;
+      } else {
+        currentRun = runs[0];
+        elRunSelect.value = currentRun.run_id;
+        currentDay = currentRun.days[currentRun.days.length - 1] || 1;
+      }
+      syncDayControls();
+      await loadDay(currentDay);
+    }
+
+    function syncDayControls() {
+      if (!currentRun) return;
+      const days = currentRun.days;
+      const minD = days[0] ?? 1;
+      const maxD = days[days.length - 1] ?? 1;
+      if (currentDay < minD) currentDay = minD;
+      if (currentDay > maxD) currentDay = maxD;
+      elSlider.min = minD;
+      elSlider.max = maxD;
+      elSlider.value = currentDay;
+      elDayLabel.textContent = `Day ${currentDay} / ${maxD}`;
+      elPrev.disabled = currentDay <= minD;
+      elNext.disabled = currentDay >= maxD;
+      elRunMeta.textContent = `${currentRun.finished ? "Finished" : "Active"} · ${currentRun.active_ruleset}`;
+    }
+
+    async function loadDay(day) {
+      if (!currentRun) return;
+      currentDay = Number(day);
+      syncDayControls();
+      const res = await fetch(`/api/runs/${encodeURIComponent(currentRun.run_id)}/day/${currentDay}`);
+      currentData = await res.json();
+      renderAll();
+    }
+
+    function renderAll() {
+      if (!currentData?.state) return;
+      renderBoard();
+      renderLeaderboard();
+      renderFeed();
+      renderTileDetail();
+    }
+
+    function wallEdgeKey(x1, y1, x2, y2) {
+      const a = `${x1},${y1}`, b = `${x2},${y2}`;
+      return a < b ? `${a}|${b}` : `${b}|${a}`;
+    }
+
+    function renderBoard() {
+      const st = currentData.state;
+      const regsByCoord = new Map();
+      for (const r of Object.values(st.regiments || {})) {
+        if (r.soldiers <= 0) continue;
+        const k = `${r.x},${r.y}`;
+        if (!regsByCoord.has(k)) regsByCoord.set(k, []);
+        regsByCoord.get(k).push(r);
+      }
+      const tilesByCoord = new Map();
+      for (const t of st.board || []) tilesByCoord.set(`${t.x},${t.y}`, t);
+      const walls = st.walls || {};
+
+      let html = `<div class="axis-label"></div>`;
+      for (let x = 0; x < 6; x++) html += `<div class="axis-label">x=${x}</div>`;
+
+      for (let y = 0; y < 6; y++) {
+        html += `<div class="axis-label">y=${y}</div>`;
+        for (let x = 0; x < 6; x++) {
+          const k = `${x},${y}`;
+          const t = tilesByCoord.get(k);
+          const regs = regsByCoord.get(k) || [];
+          const isSel = selectedCoord && selectedCoord.x === x && selectedCoord.y === y;
+          const classes = ["tile", `terrain-${t.terrain}`, t.isCentralDepot ? "depot" : "", isSel ? "selected" : ""].join(" ");
+
+          let capHtml = "";
+          if (t.capitalOwner) {
+            const p = st.players?.[t.capitalOwner];
+            const c = colorStyle(p?.color);
+            capHtml = `<span class="cap-badge ${t.capitalCaptured ? "captured" : ""}" style="border-left:3px solid ${c.border}" title="Capital of ${esc(t.capitalOwner)}${t.capitalCaptured ? " (captured)" : ""}">★${esc(t.capitalOwner.slice(0,2).toUpperCase())}</span>`;
+          } else if (t.isCentralDepot) {
+            capHtml = `<span class="cap-badge" style="color:var(--accent)">◆</span>`;
+          }
+
+          const regHtml = regs
+            .map((r) => {
+              const coat = colorStyle(r.uniform?.coat);
+              const trim = colorStyle(r.uniform?.trim);
+              const ownerColor = st.players?.[r.owner]?.color;
+              const disguised = ownerColor && (r.uniform?.coat !== ownerColor || r.uniform?.trim !== ownerColor);
+              return `<div class="reg-chip" style="background:${coat.bg};color:${coat.fg};border-color:${trim.border}">
+                <span>${esc(r.owner)}${disguised ? "🎭" : ""}</span>
+                <span class="sub">${r.soldiers} · s${r.strength}</span>
+              </div>`;
+            })
+            .join("");
+
+          let wallHtml = "";
+          const dirs = [
+            ["N", x, y - 1],
+            ["S", x, y + 1],
+            ["W", x - 1, y],
+            ["E", x + 1, y],
+          ];
+          for (const [d, nx, ny] of dirs) {
+            if (nx < 0 || nx > 5 || ny < 0 || ny > 5) continue;
+            const w = walls[wallEdgeKey(x, y, nx, ny)];
+            if (w && w.hp > 0) {
+              wallHtml += `<div class="wall ${d} ${w.hp >= 25 ? "active" : "partial"}" title="Wall HP: ${w.hp}"></div>`;
+            }
+          }
+
+          html += `<div class="${classes}" data-x="${x}" data-y="${y}">
+            ${wallHtml}
+            <div class="tile-top">
+              <span>${TERRAIN_SHORT[t.terrain] || t.terrain}</span>
+              <div class="tile-badges">${capHtml}</div>
+            </div>
+            <div class="tile-regs">${regHtml}</div>
+            <div class="tile-foot">
+              <span>(${x},${y})</span>
+              <span>${t.supply}/${t.maxSupply}</span>
+            </div>
+          </div>`;
+        }
+      }
+      elBoard.innerHTML = html;
+      elBoard.querySelectorAll(".tile").forEach((node) => {
+        node.addEventListener("click", () => {
+          selectedCoord = { x: Number(node.dataset.x), y: Number(node.dataset.y) };
+          renderBoard();
+          renderTileDetail();
+        });
+      });
+    }
+
+    function renderTileDetail() {
+      if (!selectedCoord || !currentData?.state) {
+        elTileDetail.textContent = "Click any tile to inspect its supply, regiments, and inventory.";
+        return;
+      }
+      const st = currentData.state;
+      const { x, y } = selectedCoord;
+      const t = (st.board || []).find((tile) => tile.x === x && tile.y === y);
+      const regs = Object.values(st.regiments || {}).filter((r) => r.x === x && r.y === y && r.soldiers > 0);
+      let html = `<strong>(${x},${y}) ${esc(t.terrain)}</strong> · Supply ${t.supply}/${t.maxSupply}`;
+      if (t.isCentralDepot) html += ` · Central Depot`;
+      if (t.capitalOwner) html += ` · Capital of <strong>${esc(t.capitalOwner)}</strong> (${t.capitalCaptured ? "Captured" : "Uncaptured"})`;
+      if (regs.length) {
+        html += `<div style="margin-top:4px">` + regs.map((r) => {
+          const inv = r.inventory || {};
+          return `<div><strong>${esc(r.id)}</strong> (${esc(r.owner)}, ${esc(r.uniform?.coat)}/${esc(r.uniform?.trim)}): <strong>${r.soldiers}</strong> troops, str <strong>${r.strength}</strong> · Grain ${inv.grain ?? 0}, Gold ${inv.gold ?? 0}, Stone ${inv.stone ?? 0}, Wool ${inv.wool ?? 0}</div>`;
+        }).join("") + `</div>`;
+      }
+      elTileDetail.innerHTML = html;
+    }
+
+    function renderLeaderboard() {
+      const st = currentData.state;
+      const rows = Object.values(st.players || {}).map((p) => {
+        const troops = Object.values(st.regiments || {})
+          .filter((r) => r.owner === p.id)
+          .reduce((sum, r) => sum + (r.soldiers || 0), 0);
+        const caps = p.capitalsCaptured ?? 0;
+        const score = (p.kills ?? 0) + 10 * caps;
+        return { ...p, troops, caps, score };
+      });
+      rows.sort((a, b) => {
+        if (a.alive !== b.alive) return a.alive ? -1 : 1;
+        if (b.score !== a.score) return b.score - a.score;
+        return b.troops - a.troops;
+      });
+      elLeaderboard.innerHTML = rows
+        .map((p, i) => {
+          const c = colorStyle(p.color);
+          return `<tr class="${p.alive ? "" : "dead"}">
+            <td>${p.alive ? i + 1 : "✕"}</td>
+            <td><span class="swatch" style="background:${c.bg};border:1px solid ${c.border}"></span>${esc(p.id)}</td>
+            <td><strong>${p.score}</strong></td>
+            <td>${p.kills ?? 0}</td>
+            <td>${p.caps}</td>
+            <td>${p.troops}</td>
+          </tr>`;
+        })
+        .join("");
+    }
+
+    function renderFeed() {
+      const { events = [], dispatches = [], telegraphs = [], combats = [], submissions = [] } = currentData;
+      if (activeTab === "events") {
+        const items = [];
+        for (const c of combats) {
+          const rec = c.receipt || {};
+          const summary = (rec.participants || [])
+            .map((p) => `${p.owner || p.regimentId}: ${p.startSoldiers}→${p.endSoldiers}`)
+            .join(" vs ");
+          items.push(`<div class="item combat">
+            <div class="item-head"><strong>COMBAT at (${c.x},${c.y})${c.is_followup ? " (Follow-up)" : ""}</strong><span>${(rec.rounds || []).length} rounds</span></div>
+            <div>${esc(summary || JSON.stringify(rec))}</div>
+          </div>`);
+        }
+        const interesting = events.filter((e) => !["telegraph", "dispatch"].includes(e.type));
+        for (const e of interesting) {
+          const isCap = e.type === "capital_captured";
+          items.push(`<div class="item ${isCap ? "capital" : ""}">
+            <div class="item-head"><strong>${esc(e.type)}</strong><span>Phase ${e.phase}</span></div>
+            <div>${esc(formatEvent(e))}</div>
+          </div>`);
+        }
+        elFeed.innerHTML = items.length ? items.join("") : `<div class="empty">No resolved events recorded for Day ${currentDay} yet (this may be the current pending day).</div>`;
+      } else if (activeTab === "dispatches") {
+        elFeed.innerHTML = dispatches.length
+          ? dispatches
+              .map((d) => `<div class="item"><div class="item-head"><strong>${esc(d.from_player)}</strong><span>Public Dispatch</span></div><div class="pre">${esc(d.message)}</div></div>`)
+              .join("")
+          : `<div class="empty">No public dispatches on Day ${currentDay}.</div>`;
+      } else if (activeTab === "telegraphs") {
+        elFeed.innerHTML = telegraphs.length
+          ? telegraphs
+              .map((t) => `<div class="item"><div class="item-head"><strong>${esc(t.from_player)} → ${esc(t.to_player)}</strong><span>${t.attached_protocol_id ? "Attached: " + esc(t.attached_protocol_id) : "Telegraph"}</span></div><div class="pre">${esc(t.message)}</div></div>`)
+              .join("")
+          : `<div class="empty">No telegraphs on Day ${currentDay}.</div>`;
+      } else if (activeTab === "logs") {
+        elFeed.innerHTML = submissions.length
+          ? submissions
+              .map((s) => {
+                const acts = (s.regiment_actions || [])
+                  .map((a) => `${a.action}${a.direction ? ":" + a.direction : ""}${a.count ? ":" + a.count : ""}`)
+                  .join(", ");
+                return `<div class="item"><div class="item-head"><strong>${esc(s.player_id)}</strong><span>${esc(acts)}</span></div><div class="pre">${esc(s.private_thought)}</div></div>`;
+              })
+              .join("")
+          : `<div class="empty">No commander logs recorded for Day ${currentDay}.</div>`;
+      }
+    }
+
+    function formatEvent(e) {
+      const d = e.data || {};
+      if (e.type === "mobilize") return `${d.regimentId}: (${d.from?.x},${d.from?.y}) → (${d.to?.x},${d.to?.y})`;
+      if (e.type === "harvest") return `${d.regimentId} harvested ${d.stored} ${d.resource} at (${d.coord?.x},${d.coord?.y})`;
+      if (e.type === "capital_captured") return `${d.capturedBy} captured ${d.capitalOwner}'s Capital at (${d.coord?.x},${d.coord?.y}) (+${d.bonus} Score)`;
+      if (e.type === "starvation") return `${d.regimentId} starved (strength → ${d.strength})`;
+      if (e.type === "starvation_desertion") return `${d.regimentId} lost ${d.deserted} deserters (${d.remaining} left)`;
+      if (e.type === "recruit") return `${d.regimentId} recruited ${d.count} soldiers`;
+      if (e.type === "player_eliminated") return `${d.playerId} eliminated!`;
+      return JSON.stringify(d);
+    }
+
+    elRunSelect.addEventListener("change", () => {
+      currentRun = runs.find((r) => r.run_id === elRunSelect.value);
+      selectedCoord = null;
+      currentDay = currentRun?.days?.[currentRun.days.length - 1] || 1;
+      loadDay(currentDay);
+    });
+    elSlider.addEventListener("input", () => loadDay(elSlider.value));
+    elPrev.addEventListener("click", () => loadDay(currentDay - 1));
+    elNext.addEventListener("click", () => loadDay(currentDay + 1));
+    document.getElementById("refreshBtn").addEventListener("click", () => loadRuns(true));
+
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        activeTab = btn.dataset.tab;
+        renderFeed();
+      });
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.target.tagName === "SELECT" || e.target.tagName === "INPUT") return;
+      if (e.key === "ArrowLeft" && !elPrev.disabled) loadDay(currentDay - 1);
+      if (e.key === "ArrowRight" && !elNext.disabled) loadDay(currentDay + 1);
+    });
+
+    loadRuns();
+  </script>
+</body>
+</html>

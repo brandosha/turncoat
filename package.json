@@ -7,7 +7,8 @@
     "build": "cd engine && node scripts/snapshot-rules.mjs && tsc",
     "typecheck": "cd engine && node scripts/snapshot-rules.mjs && tsc --noEmit",
     "test": "npm run build && node --test engine/dist/test/*.test.js",
-    "turncoat": "npm run build --silent && node engine/dist/src/cli.js"
+    "turncoat": "npm run build --silent && node engine/dist/src/cli.js",
+    "ui": "node ui/server.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.27.1",
