@@ -3,7 +3,9 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { CollectionError, collectPlayer, defaultAgyModel, validAgyEfforts } from "./collector-agy.js";
+import { CollectionError } from "./collector.js";
+import { collectPlayer, defaultAgyModel, validAgyEfforts } from "./collector-agy.js";
+import { collectCodexPlayer, defaultCodexEffort, isCodexEffort } from "./collector-codex.js";
 import { exportPerspective } from "./perspective.js";
 import { ensure } from "./rules/current/model.js";
 import { Store } from "./store.js";
@@ -13,7 +15,7 @@ const usage = `Turncoat operator CLI
   status --run ID
   snapshot --run ID --player ID
   submit --run ID --day N --player ID --file FILE
-  collect --run ID [--player ID] [--model MODEL] [--effort LEVEL]
+  collect --run ID [--player ID] [--collector agy|codex] [--model MODEL] [--effort LEVEL (Codex default: low)]
   advance --run ID [--close-collection]
   export-survivors --run ID
   player-history --run ID --player ID
@@ -36,6 +38,7 @@ const { values } = parseArgs({
     seed: { type: "string" },
     day: { type: "string" },
     player: { type: "string" },
+    collector: { type: "string" },
     model: { type: "string" },
     effort: { type: "string" },
     after: { type: "string" },
@@ -104,11 +107,19 @@ async function execute(store: Store): Promise<unknown> {
     case "verify-replay":
       return store.verifyReplay(run);
     case "collect": {
-      const effort = values.effort;
+      const collector = values.collector ?? "agy";
+      ensure(collector === "agy" || collector === "codex", `Invalid --collector: ${collector}`);
+      const effort = values.effort ?? (collector === "codex" ? defaultCodexEffort : undefined);
       if (effort !== undefined) {
-        ensure(validAgyEfforts.has(effort), `Invalid --effort: ${effort}`);
+        const valid = collector === "agy" ? validAgyEfforts.has(effort) : isCodexEffort(effort);
+        ensure(valid, `Invalid --effort: ${effort}`);
       }
-      const model = values.model ?? (process.env.TURNCOAT_AGY_MODEL || defaultAgyModel);
+      const model = collector === "agy"
+        ? values.model ?? (process.env.TURNCOAT_AGY_MODEL || defaultAgyModel)
+        : values.model ?? (process.env.TURNCOAT_CODEX_MODEL || undefined);
+      const modelLabel = model ?? "default";
+      const collectorReceipt = collector === "codex" ? { collector } : {};
+      const collect = collector === "codex" ? collectCodexPlayer : collectPlayer;
       const { day, finished, outstanding } = store.status(run);
       ensure(!finished, `Run '${run}' is already finished`);
       const players = values.player ? [values.player] : outstanding;
@@ -118,15 +129,15 @@ async function execute(store: Store): Promise<unknown> {
       const batch = randomUUID();
       const receipts = await Promise.all(
         players.map(async player => {
-          const attempt = store.startCollection(run, day, player, model, batch);
+          const attempt = store.startCollection(run, day, player, modelLabel, batch);
           try {
-            const collected = await collectPlayer(store, run, player, model, attempt, { effort });
-            return collected;
+            return await collect(store, run, player, model, attempt, { effort });
           } catch (error) {
             process.exitCode = 1;
             const receipt = {
               player,
               error: (error as Error).message,
+              ...collectorReceipt,
               ...(error instanceof CollectionError ? { audit: error.audit } : {}),
             };
             store.finishCollection(attempt, "error", receipt);
@@ -134,7 +145,7 @@ async function execute(store: Store): Promise<unknown> {
           }
         }),
       );
-      return { run, day, model, ...(effort ? { effort } : {}), receipts };
+      return { run, day, model: modelLabel, ...collectorReceipt, ...(effort ? { effort } : {}), receipts };
     }
     default:
       throw new Error(`Unknown command: ${command}`);

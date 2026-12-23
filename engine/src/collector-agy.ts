@@ -1,51 +1,21 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import {
+  CollectionError,
+  collectPlayerTurn,
+  defaultTurnTimeoutMs,
+  type CollectOptions,
+  type PlayerTurn,
+  type ToolAuditItem,
+  type TurnAudit,
+} from "./collector.js";
 import { TURNCOAT_MCP_TOOLS } from "./mcp.js";
-import { getRuleset } from "./rules/index.js";
 import { COLORS, DIRECTIONS, ensure } from "./rules/current/model.js";
 import type { Store } from "./store.js";
 
 export const defaultAgyModel = "gemini-4-neon-medium";
 export const validAgyEfforts = new Set(["none", "low", "medium", "high", "xhigh", "max"]);
-
-export interface CollectOptions {
-  effort?: string | undefined;
-  timeoutMs?: number | undefined;
-}
-
-export interface ToolAuditItem {
-  id: string;
-  type: string;
-  server?: string | undefined;
-  tool?: string | undefined;
-  arguments?: unknown;
-  status?: string | undefined;
-  error?: string | undefined;
-  expected: boolean;
-}
-
-export interface TurnAudit {
-  threadId?: string;
-  reasoningSummaries: Array<{ id: string; text: string }>;
-  toolCalls: ToolAuditItem[];
-  diagnostics: string[];
-  usage?: {
-    input_tokens: number;
-    cache_read_tokens: number;
-    output_tokens: number;
-    thinking_tokens: number;
-    total_tokens: number;
-  };
-}
-
-export class CollectionError extends Error {
-  constructor(cause: unknown, public readonly audit: TurnAudit) {
-    super(cause instanceof Error ? cause.message : String(cause));
-  }
-}
 
 const partialUniformJsonSchema = {
   type: ["object", "null"],
@@ -221,13 +191,6 @@ function summarizeAgyStep(step: AgyStepUpdate): ToolAuditItem | undefined {
   };
 }
 
-function defaultTurnTimeoutMs(): number {
-  const raw = process.env.TURNCOAT_TURN_TIMEOUT_MS;
-  if (!raw) return 120_000;
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 120_000;
-}
-
 function extractJsonPayload(raw: string): string {
   const trimmed = raw.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
@@ -240,7 +203,14 @@ function extractJsonPayload(raw: string): string {
   return trimmed;
 }
 
-async function runAgyTurn(cwd: string, prompt: string, model: string, options: CollectOptions = {}) {
+async function runAgyTurn({ cwd, prompt, mcp }: PlayerTurn, model: string, options: CollectOptions) {
+  const agentsDir = join(cwd, ".agents");
+  mkdirSync(agentsDir, { mode: 0o700 });
+  writeFileSync(
+    join(agentsDir, "mcp_config.json"),
+    JSON.stringify({ mcpServers: { turncoat: mcp } }, null, 2),
+    { mode: 0o600 },
+  );
   const audit: TurnAudit = { reasoningSummaries: [], toolCalls: [], diagnostics: [] };
   const timeoutMs = options.timeoutMs ?? defaultTurnTimeoutMs();
   const bin = process.env.TURNCOAT_AGY_BIN || "agy";
@@ -381,52 +351,7 @@ export async function collectPlayer(
   attempt?: number,
   options: CollectOptions = {},
 ) {
-  const bundle = store.buildMcpBundle(run, player);
-  const state = store.getState(run);
-  const ruleset = getRuleset(store.rulesetId(run));
-  const prompt = [
-    ruleset.buildTurnPrompt(state, player, bundle.snapshot),
-    "",
-    "You also have read-only MCP tools on the `turncoat` server (`get_rules`, `get_telegraph_history`, `get_dispatch_history`, `get_my_logs`, `get_combat_history`) if you want to check past Telegraphs, Dispatches, Logs, or full Rules before submitting your turn.",
-  ].join("\n");
-
-  const cwd = mkdtempSync(join(tmpdir(), `turncoat-${run}-${player}-`));
-  try {
-    const bundlePath = join(cwd, "bundle.json");
-    writeFileSync(bundlePath, JSON.stringify(bundle), { mode: 0o600 });
-
-    const agentsDir = join(cwd, ".agents");
-    mkdirSync(agentsDir, { mode: 0o700 });
-    const mcpScript = fileURLToPath(new URL("./mcp.js", import.meta.url));
-    writeFileSync(
-      join(agentsDir, "mcp_config.json"),
-      JSON.stringify(
-        {
-          mcpServers: {
-            turncoat: {
-              command: process.execPath,
-              args: [mcpScript],
-              env: { TURNCOAT_PLAYER: player, TURNCOAT_BUNDLE: bundlePath },
-            },
-          },
-        },
-        null,
-        2,
-      ),
-      { mode: 0o600 },
-    );
-
-    const { response, audit } = await runAgyTurn(cwd, prompt, model, options);
-    try {
-      const subReceipt =
-        attempt !== undefined
-          ? store.commitCollectedSubmission(attempt, run, bundle.day, player, response, { model, audit })
-          : store.submit(run, bundle.day, player, response, `agy:${model}`);
-      return { ...subReceipt, audit };
-    } catch (error) {
-      throw new CollectionError(error, audit);
-    }
-  } finally {
-    rmSync(cwd, { recursive: true, force: true });
-  }
+  return collectPlayerTurn(store, run, player, { collector: "agy", model, attempt }, turn =>
+    runAgyTurn(turn, model, options),
+  );
 }

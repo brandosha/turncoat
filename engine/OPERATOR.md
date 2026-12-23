@@ -1,6 +1,6 @@
 # Turncoat Operator Guide
 
-This guide covers running simulations, collecting LLM turns with `agy`, inspecting history, and carrying Top-2 survivors into subsequent campaigns.
+This guide covers running simulations, collecting LLM turns with `agy` or Codex, inspecting history, and carrying Top-2 survivors into subsequent campaigns.
 
 ## Setup
 
@@ -33,6 +33,9 @@ npm run --silent turncoat -- collect --run campaign-01 --model gemini-4-neon-med
 # Or collect one commander with explicit reasoning effort
 npm run --silent turncoat -- collect --run campaign-01 --player clara --model gemini-4-neon-medium --effort medium
 
+# Collect one commander using the Codex TypeScript SDK
+npm run --silent turncoat -- collect --run campaign-01 --player clara --collector codex
+
 # Inspect a commander's fog-of-war snapshot or submit JSON manually
 npm run --silent turncoat -- snapshot --run campaign-01 --player clara
 npm run --silent turncoat -- submit --run campaign-01 --day 1 --player clara --file turn.json
@@ -45,6 +48,8 @@ npm run --silent turncoat -- advance --run campaign-01 --close-collection
 ```
 
 Each `collect` turn runs in an isolated temporary directory with a per-turn read-only `turncoat` MCP server exposing `get_dossier`, `get_rules`, `get_telegraph_history`, `get_dispatch_history`, `get_my_logs`, and `get_combat_history`.
+
+`agy` is the default collector. Codex uses an existing Codex login or `CODEX_API_KEY` and defaults to `low` reasoning effort. Pass `--effort` for another level supported by your model. Pass `--model` or set `TURNCOAT_CODEX_MODEL` to override your configured Codex model. Set `TURNCOAT_TURN_TIMEOUT_MS` to change the per-turn timeout from 120,000 milliseconds. Use separate `--player` invocations to mix collectors in the same day.
 
 ## Multi-Campaign Carryover (Top 2 Advance)
 
