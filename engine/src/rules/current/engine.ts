@@ -1,4 +1,4 @@
-import { checkEliminations, isMutualStandDown, resolveCombatSquare } from "./combat.js";
+import { checkEliminations, resolveCombatSquare } from "./combat.js";
 import {
   BASE_HARVEST_YIELD,
   CAPITAL_CAPTURE_BONUS,
@@ -34,6 +34,7 @@ import {
   type Protocol,
   type Regiment,
   type RegimentOrder,
+  type TransferOrder,
   Rng,
   type TurnSubmission,
   addInventoryClamped,
@@ -104,6 +105,7 @@ export function resolveTurn(
   const deliveredTelegraphs: DeliveredTelegraph[] = [];
   const deliveredDispatches: DeliveredDispatch[] = [];
   const ordersByRegiment = new Map<string, RegimentOrder>();
+  const transfersByRegiment = new Map<string, TransferOrder>();
   const acceptFromByRegiment = new Map<string, Set<string>>();
 
   for (const playerId of state.playerOrder) {
@@ -112,7 +114,7 @@ export function resolveTurn(
     const sub = submissions[playerId];
     if (!sub) continue;
 
-    // Live $PARAMS update (active immediately for Phase 3 TRANSFERS and Phase 4 COMBAT)
+    // Live $PARAMS update (active immediately for combat)
     if (sub.params) {
       for (const pname of PARAM_NAMES) {
         if (Object.prototype.hasOwnProperty.call(sub.params, pname)) {
@@ -171,6 +173,14 @@ export function resolveTurn(
       }
     }
 
+    // Register one optional transfer per owned regiment independently of its main order.
+    for (const transfer of sub.transfers ?? []) {
+      const reg = state.regiments[transfer.regiment_id];
+      if (reg?.owner === playerId && !transfersByRegiment.has(reg.id)) {
+        transfersByRegiment.set(reg.id, transfer);
+      }
+    }
+
     // Register per-regiment orders, sticky rations, and turn-scoped accept_from
     for (const order of sub.orders) {
       const reg = state.regiments[order.regiment_id];
@@ -193,6 +203,156 @@ export function resolveTurn(
 
   state.deliveredTelegraphs = deliveredTelegraphs;
   state.deliveredDispatches = deliveredDispatches;
+
+  // --- Phase 1b: TRANSFERS ---
+  // Validate all deliveries before changing any regiment, then settle all debits before credits.
+  interface PendingTransfer {
+    sender: Regiment;
+    target: Regiment;
+    soldiers: number;
+    senderStrength: number;
+    woolCost: number;
+    resources: Inventory;
+    merge: boolean;
+  }
+
+  const rejectTransfer = (senderId: string, reason: string, targetId?: string) => {
+    emit("phase1b", "transfer_rejected", { senderId, ...(targetId ? { targetId } : {}), reason });
+  };
+  const approvedTransfers: PendingTransfer[] = [];
+
+  for (const [regId, order] of transfersByRegiment) {
+    const sender = state.regiments[regId]!;
+    const soldiers = order.soldiers ?? 0;
+    const ownTargetId = order.target_regiment_id;
+    const uniformTarget = order.target_uniform;
+    if (Boolean(ownTargetId) === Boolean(uniformTarget)) {
+      rejectTransfer(regId, "invalid_target");
+      continue;
+    }
+
+    let target: Regiment | undefined;
+    if (ownTargetId) {
+      const candidate = state.regiments[ownTargetId];
+      if (candidate?.owner === sender.owner && candidate.id !== regId) {
+        target = candidate;
+      }
+    } else if (uniformTarget) {
+      const uniform = parseUniformLiteral(uniformTarget);
+      const coord = order.target_coord ?? sender;
+      const senderUniform = formatUniform(sender.uniform);
+      if (uniform) {
+        let largest = 0;
+        let tied: Regiment[] = [];
+        for (const candidate of Object.values(state.regiments)) {
+          if (candidate.owner === sender.owner ||
+              candidate.x !== coord.x || candidate.y !== coord.y ||
+              !uniformsEqual(candidate.uniform, uniform) ||
+              !acceptFromByRegiment.get(candidate.id)?.has(senderUniform)) continue;
+
+          if (candidate.soldiers > largest) {
+            largest = candidate.soldiers;
+            tied = [candidate];
+          } else if (candidate.soldiers === largest) {
+            tied.push(candidate);
+          }
+        }
+        if (tied.length) target = tied.length === 1 ? tied[0] : rng.pick(tied);
+      }
+    }
+
+    if (!target || (order.target_coord &&
+        (order.target_coord.x !== target.x || order.target_coord.y !== target.y))) {
+      rejectTransfer(regId, "no_eligible_recipient", target?.id);
+      continue;
+    }
+
+    const distance = Math.abs(sender.x - target.x) + Math.abs(sender.y - target.y);
+    if (distance > 1 || (distance !== 0 && soldiers > 0)) {
+      rejectTransfer(regId, soldiers > 0 ? "troops_require_same_tile" : "recipient_out_of_range", target.id);
+      continue;
+    }
+    if (distance === 1 && isMoveBlocked(state, sender, target, sender.uniform.trim)) {
+      rejectTransfer(regId, "active_wall", target.id);
+      continue;
+    }
+
+    const merge = target.owner === sender.owner && soldiers === sender.soldiers;
+    if (soldiers > sender.soldiers || (!merge && soldiers === sender.soldiers)) {
+      rejectTransfer(regId, "sender_below_1_soldier", target.id);
+      continue;
+    }
+
+    const woolCost = UNIFORM_WOOL_PER_COMPONENT * uniformDiffCount(sender.uniform, target.uniform) * soldiers;
+    const resources: Inventory = merge
+      ? { ...sender.inventory, wool: sender.inventory.wool - woolCost }
+      : {
+          stone: order.resources?.stone ?? 0,
+          gold: order.resources?.gold ?? 0,
+          grain: order.resources?.grain ?? 0,
+          wool: order.resources?.wool ?? 0,
+        };
+    if (woolCost > sender.inventory.wool ||
+        RESOURCE_TYPES.some(resource => resources[resource] > sender.inventory[resource] - (resource === "wool" ? woolCost : 0))) {
+      rejectTransfer(regId, "insufficient_resources", target.id);
+      continue;
+    }
+
+    approvedTransfers.push({ sender, target, soldiers, senderStrength: sender.strength, woolCost, resources, merge });
+  }
+
+  // A regiment committed to departing by merge is not an incoming destination this turn.
+  // This also rejects merge chains and cycles without routing any resources or soldiers through them.
+  const mergingDonors = new Set(approvedTransfers.filter(t => t.merge).map(t => t.sender.id));
+  const deliveries = approvedTransfers.filter(t => {
+    if (!mergingDonors.has(t.target.id)) return true;
+    rejectTransfer(t.sender.id, "recipient_is_merging", t.target.id);
+    return false;
+  });
+
+  const incoming = new Map<string, { soldiers: number; strengthTotal: number; resources: Inventory }>();
+  for (const { sender, target, soldiers, senderStrength, woolCost, resources, merge } of deliveries) {
+    sender.soldiers -= soldiers;
+    for (const resource of RESOURCE_TYPES) sender.inventory[resource] -= resources[resource];
+    sender.inventory.wool -= woolCost;
+
+    const credit = incoming.get(target.id) ?? { soldiers: 0, strengthTotal: 0, resources: emptyInventory() };
+    credit.soldiers += soldiers;
+    credit.strengthTotal += soldiers * senderStrength;
+    for (const resource of RESOURCE_TYPES) credit.resources[resource] += resources[resource];
+    incoming.set(target.id, credit);
+
+    if (merge) {
+      delete state.regiments[sender.id];
+      ordersByRegiment.delete(sender.id);
+    }
+    emit("phase1b", "transfer", {
+      senderId: sender.id,
+      targetId: target.id,
+      soldiers,
+      resources,
+      woolCost,
+      ...(merge ? { merged: true } : {}),
+    });
+  }
+
+  // Only stock retained after outgoing transfers can pay for the day's remaining orders.
+  const spendingStock = new Map(Object.values(state.regiments).map(reg => [reg.id, cloneInventory(reg.inventory)]));
+  const spend = (reg: Regiment, resource: keyof Inventory, amount: number) => {
+    reg.inventory[resource] -= amount;
+    spendingStock.get(reg.id)![resource] -= amount;
+  };
+
+  for (const [id, credit] of incoming) {
+    const target = state.regiments[id]!;
+    if (credit.soldiers > 0) {
+      target.strength = Math.floor(
+        (target.soldiers * target.strength + credit.strengthTotal) / (target.soldiers + credit.soldiers),
+      );
+      target.soldiers += credit.soldiers;
+    }
+    addInventoryClamped(target.inventory, credit.resources, target.soldiers);
+  }
 
   // Track action drain (applied in Phase 6) and last_actions (for Phase 7 Fog of War)
   const actionDrain = new Map<string, number>();
@@ -290,10 +450,10 @@ export function resolveTurn(
       : { hp: 0, active: false, trimKey: reg.uniform.trim };
     const mass = Math.max(1, Math.floor(reg.soldiers * WALL_MASS_MULTIPLIER * strMult(reg.strength)));
     const needed = Math.max(0, WALL_MAX_HP - wall.hp);
-    const affordable = Math.floor(reg.inventory.stone / WALL_STONE_PER_HP);
+    const affordable = Math.floor(spendingStock.get(reg.id)!.stone / WALL_STONE_PER_HP);
     const added = Math.min(mass, needed, affordable);
     if (added > 0) {
-      reg.inventory.stone -= added * WALL_STONE_PER_HP;
+      spend(reg, "stone", added * WALL_STONE_PER_HP);
       wall.hp += added;
       if (wall.hp >= WALL_ACTIVE_HP) wall.active = true;
       state.walls[wk] = wall;
@@ -344,136 +504,6 @@ export function resolveTurn(
     });
   }
 
-  // --- Phase 3: TRANSFERS (atomic, evaluated against pre-Phase-3 snapshots) ---
-  const preTransferSnapshot = new Map<string, Regiment>();
-  for (const [id, reg] of Object.entries(state.regiments)) {
-    preTransferSnapshot.set(id, structuredClone(reg));
-  }
-
-  interface PendingTransfer {
-    senderId: string;
-    targetId: string;
-    soldiers: number;
-    senderStrength: number;
-    woolCost: number;
-    resources: Inventory;
-  }
-  const approvedTransfers: PendingTransfer[] = [];
-
-  for (const [regId, order] of ordersByRegiment) {
-    if (order.action !== "TRANSFER") continue;
-    const senderSnap = preTransferSnapshot.get(regId);
-    if (!senderSnap) continue;
-
-    let targetSnap: Regiment | undefined;
-    if (order.target_regiment_id) {
-      const candidate = preTransferSnapshot.get(order.target_regiment_id);
-      if (
-        candidate &&
-        candidate.id !== senderSnap.id &&
-        candidate.owner === senderSnap.owner &&
-        candidate.x === senderSnap.x &&
-        candidate.y === senderSnap.y
-      ) {
-        targetSnap = candidate;
-      }
-    } else if (order.target_uniform) {
-      const parsedTarget = parseUniformLiteral(order.target_uniform);
-      if (parsedTarget) {
-        const senderUniformStr = formatUniform(senderSnap.uniform);
-        const candidates = [...preTransferSnapshot.values()].filter(
-          c =>
-            c.owner !== senderSnap.owner &&
-            c.x === senderSnap.x &&
-            c.y === senderSnap.y &&
-            uniformsEqual(c.uniform, parsedTarget) &&
-            (acceptFromByRegiment.get(c.id)?.has(senderUniformStr) ?? false),
-        );
-        if (candidates.length > 0) {
-          let maxSoldiers = -1;
-          let tied: Regiment[] = [];
-          for (const c of candidates) {
-            if (c.soldiers > maxSoldiers) {
-              maxSoldiers = c.soldiers;
-              tied = [c];
-            } else if (c.soldiers === maxSoldiers) {
-              tied.push(c);
-            }
-          }
-          targetSnap = tied.length === 1 ? tied[0]! : rng.pick(tied);
-        }
-      }
-    }
-
-    if (!targetSnap) continue;
-
-    // Requires mutual STAND_DOWN at Round 1
-    if (!isMutualStandDown(state, senderSnap, targetSnap, rng)) {
-      emit("phase3", "transfer_rejected", { senderId: senderSnap.id, targetId: targetSnap.id, reason: "not_mutual_stand_down" });
-      continue;
-    }
-
-    const soldiers = order.soldiers ?? 0;
-    if (senderSnap.soldiers - soldiers < 1) {
-      emit("phase3", "transfer_rejected", { senderId: senderSnap.id, targetId: targetSnap.id, reason: "sender_below_1_soldier" });
-      continue;
-    }
-
-    const woolCost = soldiers > 0 ? UNIFORM_WOOL_PER_COMPONENT * uniformDiffCount(senderSnap.uniform, targetSnap.uniform) * soldiers : 0;
-    const res: Inventory = {
-      stone: order.resources?.stone ?? 0,
-      gold: order.resources?.gold ?? 0,
-      grain: order.resources?.grain ?? 0,
-      wool: order.resources?.wool ?? 0,
-    };
-
-    // Check sender can afford woolCost + resources from snapshot
-    if (
-      senderSnap.inventory.stone < res.stone ||
-      senderSnap.inventory.gold < res.gold ||
-      senderSnap.inventory.grain < res.grain ||
-      senderSnap.inventory.wool < res.wool + woolCost
-    ) {
-      emit("phase3", "transfer_rejected", { senderId: senderSnap.id, targetId: targetSnap.id, reason: "insufficient_resources" });
-      continue;
-    }
-
-    approvedTransfers.push({
-      senderId: senderSnap.id,
-      targetId: targetSnap.id,
-      soldiers,
-      senderStrength: senderSnap.strength,
-      woolCost,
-      resources: res,
-    });
-  }
-
-  for (const t of approvedTransfers) {
-    const sender = state.regiments[t.senderId];
-    const target = state.regiments[t.targetId];
-    if (!sender || !target) continue;
-
-    sender.soldiers -= t.soldiers;
-    sender.inventory.stone -= t.resources.stone;
-    sender.inventory.gold -= t.resources.gold;
-    sender.inventory.grain -= t.resources.grain;
-    sender.inventory.wool -= t.resources.wool + t.woolCost;
-
-    if (t.soldiers > 0) {
-      target.strength = weightedAverageStrength(target.soldiers, target.strength, t.soldiers, t.senderStrength);
-      target.soldiers += t.soldiers;
-    }
-    addInventoryClamped(target.inventory, t.resources, target.soldiers);
-
-    emit("phase3", "transfer", {
-      senderId: sender.id,
-      targetId: target.id,
-      soldiers: t.soldiers,
-      resources: t.resources,
-      woolCost: t.woolCost,
-    });
-  }
-
   // --- Phase 4: COMBAT & Phase 4b Follow-Up Combats ---
   const combatReceipts: CombatReceipt[] = [];
   const harvestBlockedRegimentIds = new Set<string>();
@@ -489,12 +519,20 @@ export function resolveTurn(
     return coords;
   };
 
+  const recordCombat = (result: NonNullable<ReturnType<typeof resolveCombatSquare>>) => {
+    combatReceipts.push(result.receipt);
+    for (const id of result.harvestBlockedRegimentIds) harvestBlockedRegimentIds.add(id);
+    for (const [id, lost] of result.resourcesLost) {
+      const stock = spendingStock.get(id)!;
+      for (const resource of RESOURCE_TYPES) stock[resource] = Math.max(0, stock[resource] - lost[resource]);
+    }
+  };
+
   let followUpKeys = new Set<string>();
   for (const coord of parseSortedCoords(triggeredCombatKeys)) {
     const res = resolveCombatSquare(state, coord, false, rng, originSquares, visitedRetreats);
     if (res) {
-      combatReceipts.push(res.receipt);
-      for (const id of res.harvestBlockedRegimentIds) harvestBlockedRegimentIds.add(id);
+      recordCombat(res);
       emit("phase4", "combat", { coord, isFollowUp: false, rounds: res.receipt.rounds.length });
       for (const fc of res.followUpCoords) {
         followUpKeys.add(coordKey(fc.x, fc.y));
@@ -511,8 +549,7 @@ export function resolveTurn(
     for (const coord of currentBatch) {
       const res = resolveCombatSquare(state, coord, true, rng, originSquares, visitedRetreats);
       if (res) {
-        combatReceipts.push(res.receipt);
-        for (const id of res.harvestBlockedRegimentIds) harvestBlockedRegimentIds.add(id);
+        recordCombat(res);
         emit("phase4b", "combat_followup", { coord, isFollowUp: true, rounds: res.receipt.rounds.length });
         for (const fc of res.followUpCoords) {
           followUpKeys.add(coordKey(fc.x, fc.y));
@@ -562,53 +599,13 @@ export function resolveTurn(
   }
 
   // --- Phase 5: ECONOMY & PROTOCOLS ---
-  // 5a. Passive harvest from start-of-turn squares, after transfers and combat.
-  const harvestersByTile = new Map<string, { coord: Coord; regiments: Regiment[] }>();
-  for (const [regId, start] of Object.entries(prevState.regiments)) {
-    const reg = state.regiments[regId];
-    if (!reg || reg.soldiers <= 0 || harvestBlockedRegimentIds.has(regId)) continue;
-    const key = coordKey(start.x, start.y);
-    const group = harvestersByTile.get(key) ?? { coord: { x: start.x, y: start.y }, regiments: [] };
-    group.regiments.push(reg);
-    harvestersByTile.set(key, group);
-  }
-
-  for (const { coord, regiments } of harvestersByTile.values()) {
-    const tile = getTile(state, coord.x, coord.y);
-    if (tile.supply <= 0) continue;
-    const resource = TERRAIN_TO_RESOURCE[tile.terrain];
-
-    const rawGains = regiments.map(reg => ({
-      reg,
-      gain: Math.min(
-        tile.supply,
-        Math.floor(reg.soldiers * BASE_HARVEST_YIELD * 0.5 * strMult(reg.strength) * (tile.supply / tile.maxSupply)),
-      ),
-    }));
-    const totalRaw = rawGains.reduce((s, g) => s + g.gain, 0);
-    if (totalRaw <= 0) continue;
-
-    const scale = totalRaw > tile.supply ? tile.supply / totalRaw : 1;
-    let totalTaken = 0;
-    for (const { reg, gain } of rawGains) {
-      const actual = Math.floor(gain * scale);
-      if (actual <= 0) continue;
-      totalTaken += actual;
-      const incoming = emptyInventory();
-      incoming[resource] = actual;
-      const added = addInventoryClamped(reg.inventory, incoming, reg.soldiers);
-      emit("phase5", "harvest", { regimentId: reg.id, coord: { x: tile.x, y: tile.y }, resource, extracted: actual, stored: added[resource] });
-    }
-    tile.supply = Math.max(0, tile.supply - totalTaken);
-  }
-
-  // 5b. Other Economy & Protocol actions (in deterministic regiment id order)
   const sortedOrderIds = [...ordersByRegiment.keys()].sort();
   for (const regId of sortedOrderIds) {
     const reg = state.regiments[regId];
     if (!reg || reg.soldiers <= 0) continue;
     const order = ordersByRegiment.get(regId)!;
     const player = state.players[reg.owner]!;
+    const stock = spendingStock.get(regId)!;
 
     switch (order.action) {
       case "RECRUIT": {
@@ -618,13 +615,16 @@ export function resolveTurn(
           break;
         }
         const count = Math.min(order.count, RECRUIT_MAX_PER_TURN);
+        if (count < 1) break;
         const cost = count * RECRUIT_GOLD_COST;
-        if (count >= 1 && reg.inventory.gold >= cost) {
-          reg.inventory.gold -= cost;
-          reg.strength = weightedAverageStrength(reg.soldiers, reg.strength, count, 10);
-          reg.soldiers += count;
-          emit("phase5", "recruit", { regimentId: reg.id, count, cost, soldiers: reg.soldiers, strength: reg.strength });
+        if (stock.gold < cost) {
+          emit("phase5", "recruit_rejected", { regimentId: reg.id, reason: "insufficient_spending_stock" });
+          break;
         }
+        spend(reg, "gold", cost);
+        reg.strength = weightedAverageStrength(reg.soldiers, reg.strength, count, 10);
+        reg.soldiers += count;
+        emit("phase5", "recruit", { regimentId: reg.id, count, cost, soldiers: reg.soldiers, strength: reg.strength });
         break;
       }
 
@@ -632,8 +632,8 @@ export function resolveTurn(
         const nextUniform = { coat: order.coat, trim: order.trim };
         const diff = uniformDiffCount(reg.uniform, nextUniform);
         const cost = diff * UNIFORM_WOOL_PER_COMPONENT * reg.soldiers;
-        if (diff > 0 && reg.inventory.wool >= cost) {
-          reg.inventory.wool -= cost;
+        if (diff > 0 && stock.wool >= cost) {
+          spend(reg, "wool", cost);
           reg.uniform = nextUniform;
           emit("phase5", "change_uniform", { regimentId: reg.id, uniform: formatUniform(nextUniform), cost });
         }
@@ -644,17 +644,17 @@ export function resolveTurn(
         const ownCount = Object.values(state.regiments).filter(r => r.owner === reg.owner && r.soldiers > 0).length;
         if (
           ownCount < MAX_REGIMENTS &&
-          reg.inventory.gold >= SPLIT_GOLD_COST &&
+          stock.gold >= SPLIT_GOLD_COST &&
           order.soldiers >= 1 &&
           reg.soldiers - order.soldiers >= 1
         ) {
-          reg.inventory.gold -= SPLIT_GOLD_COST;
+          spend(reg, "gold", SPLIT_GOLD_COST);
           const moveRes = emptyInventory();
           for (const r of RESOURCE_TYPES) {
             const req = order.resources?.[r] ?? 0;
-            const amt = Math.min(req, reg.inventory[r]);
+            const amt = Math.min(req, stock[r]);
             moveRes[r] = amt;
-            reg.inventory[r] -= amt;
+            spend(reg, r, amt);
           }
           reg.soldiers -= order.soldiers;
 
@@ -677,13 +677,14 @@ export function resolveTurn(
             protocolIds: [...reg.protocolIds],
             ...(reg.fixedProtocols ? { fixedProtocols: { ...reg.fixedProtocols } } : {}),
           };
+          if (harvestBlockedRegimentIds.has(reg.id)) harvestBlockedRegimentIds.add(newId);
           emit("phase5", "split", { parentId: reg.id, childId: newId, soldiers: order.soldiers });
         }
         break;
       }
 
       case "DRAFT_PROTOCOL": {
-        if (reg.inventory.gold < DRAFT_PROTOCOL_GOLD || reg.inventory.wool < DRAFT_PROTOCOL_WOOL) break;
+        if (stock.gold < DRAFT_PROTOCOL_GOLD || stock.wool < DRAFT_PROTOCOL_WOOL) break;
         const tiers = normalizeTiers(order.tiers);
         try {
           validateSingleProtocolTiers(tiers);
@@ -691,8 +692,8 @@ export function resolveTurn(
           emit("phase5", "draft_protocol_rejected", { regimentId: reg.id, error: (err as Error).message });
           break;
         }
-        reg.inventory.gold -= DRAFT_PROTOCOL_GOLD;
-        reg.inventory.wool -= DRAFT_PROTOCOL_WOOL;
+        spend(reg, "gold", DRAFT_PROTOCOL_GOLD);
+        spend(reg, "wool", DRAFT_PROTOCOL_WOOL);
         const protoId = `proto_${state.nextProtocolSeq++}`;
         const proto: Protocol = {
           id: protoId,
@@ -710,7 +711,7 @@ export function resolveTurn(
       case "PATCH_PROTOCOL": {
         const existing = state.protocols[order.protocol_id];
         if (!existing || existing.author !== player.id) break;
-        if (reg.inventory.gold < PATCH_PROTOCOL_GOLD || reg.inventory.wool < PATCH_PROTOCOL_WOOL) break;
+        if (stock.gold < PATCH_PROTOCOL_GOLD || stock.wool < PATCH_PROTOCOL_WOOL) break;
         const tiers = normalizeTiers(order.tiers);
         try {
           validateSingleProtocolTiers(tiers);
@@ -718,8 +719,8 @@ export function resolveTurn(
           emit("phase5", "patch_protocol_rejected", { regimentId: reg.id, error: (err as Error).message });
           break;
         }
-        reg.inventory.gold -= PATCH_PROTOCOL_GOLD;
-        reg.inventory.wool -= PATCH_PROTOCOL_WOOL;
+        spend(reg, "gold", PATCH_PROTOCOL_GOLD);
+        spend(reg, "wool", PATCH_PROTOCOL_WOOL);
         existing.version += 1;
         existing.retreat = tiers.retreat;
         existing.stand_down = tiers.stand_down;
@@ -769,7 +770,46 @@ export function resolveTurn(
     }
   }
 
-  // --- Phase 6: Rations, Recovery, Action Drain & Starvation Desertion ---
+  // Phase 6a: Passive harvest on end-of-turn squares, before upkeep.
+  const harvestersByTile = new Map<string, { coord: Coord; regiments: Regiment[] }>();
+  for (const reg of Object.values(state.regiments)) {
+    if (reg.soldiers <= 0 || harvestBlockedRegimentIds.has(reg.id)) continue;
+    const key = coordKey(reg.x, reg.y);
+    const group = harvestersByTile.get(key) ?? { coord: { x: reg.x, y: reg.y }, regiments: [] };
+    group.regiments.push(reg);
+    harvestersByTile.set(key, group);
+  }
+
+  for (const { coord, regiments } of harvestersByTile.values()) {
+    const tile = getTile(state, coord.x, coord.y);
+    const resource = TERRAIN_TO_RESOURCE[tile.terrain];
+    if (tile.capitalOwner || !resource || tile.supply <= 0) continue;
+
+    const rawGains = regiments.map(reg => ({
+      reg,
+      gain: Math.min(
+        tile.supply,
+        Math.floor(reg.soldiers * BASE_HARVEST_YIELD * 0.5 * strMult(reg.strength) * (tile.supply / tile.maxSupply)),
+      ),
+    }));
+    const totalRaw = rawGains.reduce((s, g) => s + g.gain, 0);
+    if (totalRaw <= 0) continue;
+
+    const scale = totalRaw > tile.supply ? tile.supply / totalRaw : 1;
+    let totalTaken = 0;
+    for (const { reg, gain } of rawGains) {
+      const actual = Math.floor(gain * scale);
+      if (actual <= 0) continue;
+      totalTaken += actual;
+      const incoming = emptyInventory();
+      incoming[resource] = actual;
+      const added = addInventoryClamped(reg.inventory, incoming, reg.soldiers);
+      emit("phase6", "harvest", { regimentId: reg.id, coord: { x: tile.x, y: tile.y }, resource, extracted: actual, stored: added[resource] });
+    }
+    tile.supply = Math.max(0, tile.supply - totalTaken);
+  }
+
+  // Phase 6b: Rations, recovery, action drain, and starvation desertion.
   for (const reg of Object.values(state.regiments)) {
     if (reg.soldiers <= 0) continue;
     const drain = actionDrain.get(reg.id) ?? 0;

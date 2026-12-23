@@ -9,7 +9,7 @@ export type Direction = (typeof DIRECTIONS)[number];
 export const RESOURCE_TYPES = ["stone", "gold", "grain", "wool"] as const;
 export type ResourceType = (typeof RESOURCE_TYPES)[number];
 
-export const TERRAIN_TYPES = ["Quarry", "Mine", "Field", "Pasture"] as const;
+export const TERRAIN_TYPES = ["Quarry", "Mine", "Field", "Pasture", "Capital"] as const;
 export type TerrainType = (typeof TERRAIN_TYPES)[number];
 
 export const PARAM_NAMES = ["$SELF", "$ALLY", "$ENEMY", "$DECOY"] as const;
@@ -25,7 +25,8 @@ export const WALL_MAX_HP = 50;
 export const WALL_ACTIVE_HP = 25;
 export const WALL_STONE_PER_HP = 2;
 export const WALL_MASS_MULTIPLIER = 2.4;
-export const RECRUIT_GOLD_COST = 20;
+export const RECRUIT_GOLD_COST = 15;
+export const STARTING_GOLD = 75;
 export const RECRUIT_MAX_PER_TURN = 10;
 export const SPLIT_GOLD_COST = 0;
 export const UNIFORM_WOOL_PER_COMPONENT = 5;
@@ -41,11 +42,12 @@ export const LETHALITY_K = 0.30;
 export const STARVATION_DESERTION_RATE = 0.15;
 export const MAX_TELEGRAPHS_PER_TURN = 3;
 
-export const TERRAIN_TO_RESOURCE: Record<TerrainType, ResourceType> = {
+export const TERRAIN_TO_RESOURCE: Record<TerrainType, ResourceType | null> = {
   Quarry: "stone",
   Mine: "gold",
   Field: "grain",
   Pasture: "wool",
+  Capital: null,
 };
 
 export interface Coord {
@@ -520,6 +522,19 @@ const BaseOrderFields = {
   accept_from: z.array(z.string()).optional(),
 };
 
+const TransferOrderSchema = z.object({
+  regiment_id: z.string().min(1),
+  target_regiment_id: z.string().min(1).optional(),
+  target_uniform: z.string().min(1).optional(),
+  target_coord: z.object({
+    x: z.number().int().min(0).max(GRID_SIZE - 1),
+    y: z.number().int().min(0).max(GRID_SIZE - 1),
+  }).optional(),
+  soldiers: z.number().int().min(0).optional(),
+  resources: ResourceBundleSchema.optional(),
+});
+export type TransferOrder = z.infer<typeof TransferOrderSchema>;
+
 export const RegimentOrderSchema = z.discriminatedUnion("action", [
   z.object({ ...BaseOrderFields, action: z.literal("MOBILIZE"), dir: z.union([DirectionSchema, z.literal("stay")]) }),
   z.object({ ...BaseOrderFields, action: z.literal("BUILD_WALL"), edge: DirectionSchema }),
@@ -542,14 +557,6 @@ export const RegimentOrderSchema = z.discriminatedUnion("action", [
       protocol_id: z.string().min(1),
       version: z.number().int().positive(),
     })).optional(),
-  }),
-  z.object({
-    ...BaseOrderFields,
-    action: z.literal("TRANSFER"),
-    target_regiment_id: z.string().min(1).optional(),
-    target_uniform: z.string().min(1).optional(),
-    soldiers: z.number().int().min(0).optional(),
-    resources: ResourceBundleSchema.optional(),
   }),
   z.object({
     ...BaseOrderFields,
@@ -582,6 +589,7 @@ export const TurnSubmissionSchema = z.object({
     .max(MAX_TELEGRAPHS_PER_TURN)
     .optional(),
   orders: z.array(RegimentOrderSchema),
+  transfers: z.array(TransferOrderSchema).optional(),
 });
 export type TurnSubmission = z.infer<typeof TurnSubmissionSchema>;
 
@@ -595,7 +603,7 @@ const OUTER_RING: Coord[] = [
 ];
 
 // Evenly spaced indices along the 20-tile perimeter (gaps of 3,3,4,3,3,4 => Manhattan distance >= 3 everywhere)
-const MINE_RING_OFFSETS = [0, 3, 6, 10, 13, 16];
+const CAPITAL_RING_OFFSETS = [0, 3, 6, 10, 13, 16];
 
 const CENTRAL_DEPOT_COORDS: Coord[] = [
   { x: 2, y: 2 },
@@ -625,71 +633,30 @@ export function createInitialState(seed: number, rawRoster: unknown): GameState 
   const roster = RosterSchema.parse(rawRoster);
   const rng = Rng.fromSeed(seed);
 
-  // Pick a random rotation on the 20-tile outer ring for the 6 Mines
+  // Pick a random rotation on the 20-tile outer ring for the six capitals.
   const rotation = rng.nextInt(OUTER_RING.length);
-  const mineCoords = MINE_RING_OFFSETS.map(offset => OUTER_RING[(offset + rotation) % OUTER_RING.length]!);
-  rng.shuffle(mineCoords);
+  const capitalCoords = CAPITAL_RING_OFFSETS.map(offset => OUTER_RING[(offset + rotation) % OUTER_RING.length]!);
+  rng.shuffle(capitalCoords);
 
-  const mineSet = new Set(mineCoords.map(c => coordKey(c.x, c.y)));
-  const depotSet = new Set(CENTRAL_DEPOT_COORDS.map(c => coordKey(c.x, c.y)));
-
-  // Assign 2 Fields and 2 Pastures to the 4 Central Depots
-  const depotTerrains: TerrainType[] = rng.shuffle(["Field", "Field", "Pasture", "Pasture"]);
-
-  // Build 36 tiles with quadrant-balanced standard terrain (guarantees Quarry, Field, Pasture in every quadrant)
+  const capitalTiles = new Set(capitalCoords.map(c => tileIndex(c.x, c.y)));
+  const centralTerrains = rng.shuffle<TerrainType>(["Field", "Field", "Mine", "Pasture"]);
+  const centralTiles = new Map(CENTRAL_DEPOT_COORDS.map(({ x, y }, i) => [tileIndex(x, y), centralTerrains[i]!]));
+  const ordinaryTerrains = rng.shuffle<TerrainType>([
+    ...Array<TerrainType>(6).fill("Mine"),
+    ...Array<TerrainType>(8).fill("Field"),
+    ...Array<TerrainType>(6).fill("Quarry"),
+    ...Array<TerrainType>(6).fill("Pasture"),
+  ]);
+  let ordinaryIndex = 0;
   const board: Tile[] = [];
   for (let y = 0; y < GRID_SIZE; y++) {
     for (let x = 0; x < GRID_SIZE; x++) {
-      board.push({ x, y, terrain: "Field", supply: 250, maxSupply: 250, isCentralDepot: false });
-    }
-  }
-
-  for (const c of mineCoords) {
-    const t = board[tileIndex(c.x, c.y)]!;
-    t.terrain = "Mine";
-    t.supply = 800;
-    t.maxSupply = 800;
-  }
-
-  for (const [i, c] of CENTRAL_DEPOT_COORDS.entries()) {
-    const t = board[tileIndex(c.x, c.y)]!;
-    t.terrain = depotTerrains[i]!;
-    const depotSupply = t.terrain === "Field" ? 1000 : 600;
-    t.supply = depotSupply;
-    t.maxSupply = depotSupply;
-    t.isCentralDepot = true;
-  }
-
-  // Assign standard squares per quadrant (each quadrant has 9 tiles minus 1 central depot minus 1-2 mines = 6-7 standard tiles)
-  const standardTypes: TerrainType[] = ["Quarry", "Field", "Pasture"];
-  for (let qy = 0; qy < 2; qy++) {
-    for (let qx = 0; qx < 2; qx++) {
-      const coords: Coord[] = [];
-      for (let dy = 0; dy < 3; dy++) {
-        for (let dx = 0; dx < 3; dx++) {
-          const x = qx * 3 + dx;
-          const y = qy * 3 + dy;
-          const k = coordKey(x, y);
-          if (!mineSet.has(k) && !depotSet.has(k)) {
-            coords.push({ x, y });
-          }
-        }
-      }
-      rng.shuffle(coords);
-      // Guarantee at least 2 of each standard type when >= 6 tiles, or at least 1 of each
-      const assigned: TerrainType[] = [];
-      for (let i = 0; i < coords.length; i++) {
-        assigned.push(standardTypes[i % standardTypes.length]!);
-      }
-      rng.shuffle(assigned);
-      for (let i = 0; i < coords.length; i++) {
-        const c = coords[i]!;
-        const t = board[tileIndex(c.x, c.y)]!;
-        t.terrain = assigned[i]!;
-        const stdSupply = t.terrain === "Field" ? 450 : 250;
-        t.supply = stdSupply;
-        t.maxSupply = stdSupply;
-      }
+      const index = tileIndex(x, y);
+      const centralTerrain = centralTiles.get(index);
+      const isCapital = capitalTiles.has(index);
+      const terrain = isCapital ? "Capital" : centralTerrain ?? ordinaryTerrains[ordinaryIndex++]!;
+      const supply = isCapital ? 0 : centralTerrain === "Field" ? 1000 : centralTerrain ? 600 : 400;
+      board.push({ x, y, terrain, supply, maxSupply: supply, isCentralDepot: centralTerrain !== undefined });
     }
   }
 
@@ -701,7 +668,7 @@ export function createInitialState(seed: number, rawRoster: unknown): GameState 
 
   for (let i = 0; i < roster.length; i++) {
     const cfg = roster[i]!;
-    const spawn = mineCoords[i]!;
+    const spawn = capitalCoords[i]!;
     const uniform: Uniform = { coat: cfg.color, trim: cfg.color };
     playerOrder.push(cfg.id);
     const playerState: PlayerState = {
@@ -739,7 +706,7 @@ export function createInitialState(seed: number, rawRoster: unknown): GameState 
       strength: 10,
       ration: 1,
       uniform,
-      inventory: { stone: 50, gold: 100, grain: 80, wool: 40 },
+      inventory: { stone: 50, gold: STARTING_GOLD, grain: 80, wool: 40 },
       protocolIds: [STARTER_PROTOCOL_ID],
     };
     nextRegimentSeq[cfg.id] = 2;

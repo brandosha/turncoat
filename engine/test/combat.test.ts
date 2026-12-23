@@ -49,6 +49,7 @@ describe("Combat resolver", () => {
     // Place Clara (18 soldiers) vs Vance (10 soldiers) on (2,2)
     claraReg.x = 2; claraReg.y = 2; claraReg.soldiers = 18;
     vanceReg.x = 2; vanceReg.y = 2; vanceReg.soldiers = 10; vanceReg.inventory.gold = 100;
+    const startGold = claraReg.inventory.gold;
 
     const rng = Rng.fromSeed(7);
     const res = resolveCombatSquare(state, { x: 2, y: 2 }, false, rng, new Map(), new Map());
@@ -60,7 +61,6 @@ describe("Combat resolver", () => {
     // Clara loots Vance's full 100 gold, minus her own casualty attrition drop
     const claraEnd = state.regiments["clara_reg_1"]!;
     const claraLost = 18 - claraEnd.soldiers;
-    const startGold = 100;
     const expectedGold = startGold - Math.floor(startGold * (claraLost / 18)) + 100;
     assert.equal(claraEnd.inventory.gold, expectedGold);
   });

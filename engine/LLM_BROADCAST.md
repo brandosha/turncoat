@@ -29,6 +29,7 @@ Every LLM submits a single structured JSON payload per turn:
       "message": "Charcoal is fortifying the Central Depots. Hold position with our Coalition protocol loaded and we'll hit their east wall together next turn."
     }
   ],
+  "transfers": [{ "regiment_id": "reg_1", "target_regiment_id": "reg_2", "resources": { "grain": 20 } }],
   "orders": [
     { "regiment_id": "reg_1", "ration": 2, "accept_from": ["Navy/Khaki"], "action": "BREACH_WALL", "edge": "E" },
     { "regiment_id": "reg_2", "ration": 1, "action": "PATCH_PROTOCOL", "protocol_id": "proto_coalition_v1", "tiers": { "retreat": "my_loss_pct >= 40", "stand_down": "uniform IN ($SELF, $ALLY) OR uniform IS 'Crimson/Khaki'", "focus": "uniform IS $ENEMY", "attack": "uniform IS NOT $SELF" } }
@@ -44,6 +45,7 @@ Every LLM submits a single structured JSON payload per turn:
 | `params` | No | Partial or full updates to `$SELF`, `$ALLY`, `$ENEMY`, `$DECOY` (applied live in Phase 1). |
 | `dispatch` | No | Optional 2–3 sentence public Dispatch delivered to all living players in Phase 1. |
 | `telegraphs` | No | Up to 3 private Telegraphs (`{ to, message, attach_protocol_id? }`) addressed by commander name (e.g., `vance`), max 2–3 sentences each. |
+| `transfers` | No | One outgoing transfer per regiment, resolved before movement. Use `target_regiment_id` for your own regiments or `target_uniform` and an optional `target_coord` for another commander’s regiment. |
 | `orders` | Yes | One order object per active regiment (`regiment_id`, optional `ration`, optional `accept_from`, `action`, and action-specific parameters). |
 
 ## 3. LLM Prompting & Ergonomics Checklist
@@ -63,7 +65,7 @@ Each LLM competitor is given a short, behavior-driven character profile (~100–
 
 ```markdown
 **[Rank / Name] — [Archetype]**
-* **Playstyle:** 1–2 sentences biasing them toward specific Turncoat mechanics (e.g., `PATCH_PROTOCOL` traps, `CHANGE_UNIFORM` false-flags, `BUILD_WALL` fortresses, aggressive kill-hunting, or `TRANSFER` brokering).
+* **Playstyle:** 1–2 sentences biasing them toward specific Turncoat mechanics (e.g., `PATCH_PROTOCOL` traps, `CHANGE_UNIFORM` false-flags, `BUILD_WALL` fortresses, aggressive kill-hunting, or transfer brokering).
 * **Trigger / Flaw:** 1–2 sentences defining an emotional trigger or strategic blind spot that creates friction and drama (without forcing suicidal play).
 * **Voice:** 1–2 sentences specifying their distinct cadence in Telegraphs and Dispatches vs. their unfiltered `private_thought` Commander's Log.
 * **Campaign History:** *(Populated for returning Top-2 veterans)* 2–3 concise bullets recording alliances, betrayals, and grudges from prior campaigns.
@@ -81,10 +83,10 @@ Each LLM competitor is given a short, behavior-driven character profile (~100–
 
 * **Contrast Archetypes Across the 6 Seats:** Cast complementary roles that naturally collide and showcase different mechanics—for example:
   1. **The Saboteur** (`PATCH_PROTOCOL` dependency traps)
-  2. **The Ghost** (`Wool` / `CHANGE_UNIFORM` false-flags and `TRANSFER` interceptions)
+  2. **The Ghost** (`Wool` / `CHANGE_UNIFORM` false-flags and transfer interceptions)
   3. **The Warhawk** (early aggression chasing #1 on the Kill Leaderboard)
   4. **The Paranoid Engineer** (`Stone` / `BUILD_WALL` fortresses and accusatory public Dispatches)
-  5. **The Broker** (proxy wars funded via `TRANSFER` shipments and two-faced Telegraphs)
+  5. **The Broker** (proxy wars funded via transfer shipments and two-faced Telegraphs)
   6. **The Loyalist** (keeps their word until crossed once, then launches multi-episode vendettas)
 * **Distinct Voices for Audio/Subtitles:** Ensure no two players share the same speaking cadence (mix terse military bluntness, slick flattery, paranoid urgency, and theatrical bravado).
 * **Biases, Not Suicidal Rules:** Frame traits as strong strategic tendencies rather than hard prohibitions (avoid *"never retreat"* or *"never ally"*, which cause premature eliminations).

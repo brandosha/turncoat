@@ -11,7 +11,7 @@ import {
   type TurnAudit,
 } from "./collector.js";
 import { TURNCOAT_MCP_TOOLS } from "./mcp.js";
-import { COLORS, DIRECTIONS, ensure } from "./rules/current/model.js";
+import { COLORS, DIRECTIONS, GRID_SIZE, ensure } from "./rules/current/model.js";
 import type { Store } from "./store.js";
 
 export const defaultAgyModel = "gemini-4-neon-medium";
@@ -29,6 +29,21 @@ const partialUniformJsonSchema = {
 function agySubmissionJsonSchema(schema: PlayerTurn["submissionSchema"]): string {
   const orders = schema.shape.orders.element.options;
   const supportsFixedVersions = orders.some(order => "fixed_versions" in order.shape);
+  const separateTransfers = "transfers" in schema.shape;
+  const resourceBundle = {
+    type: "object",
+    properties: {
+      stone: { type: "integer", minimum: 0 },
+      gold: { type: "integer", minimum: 0 },
+      grain: { type: "integer", minimum: 0 },
+      wool: { type: "integer", minimum: 0 },
+    },
+    additionalProperties: false,
+  };
+  const transferTarget = {
+    target_regiment_id: { type: "string" },
+    target_uniform: { type: "string" },
+  };
   return JSON.stringify({
     type: "object",
     required: ["private_thought", "orders"],
@@ -105,23 +120,38 @@ function agySubmissionJsonSchema(schema: PlayerTurn["submissionSchema"]): string
               },
               additionalProperties: false,
             },
-            target_regiment_id: { type: "string" },
-            target_uniform: { type: "string" },
+            ...(separateTransfers ? {} : transferTarget),
             soldiers: { type: "integer", minimum: 0 },
-            resources: {
-              type: "object",
-              properties: {
-                stone: { type: "integer", minimum: 0 },
-                gold: { type: "integer", minimum: 0 },
-                grain: { type: "integer", minimum: 0 },
-                wool: { type: "integer", minimum: 0 },
-              },
-              additionalProperties: false,
-            },
+            resources: resourceBundle,
           },
           additionalProperties: false,
         },
       },
+      ...(separateTransfers ? {
+        transfers: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["regiment_id"],
+            properties: {
+              regiment_id: { type: "string" },
+              ...transferTarget,
+              target_coord: {
+                type: "object",
+                required: ["x", "y"],
+                properties: {
+                  x: { type: "integer", minimum: 0, maximum: GRID_SIZE - 1 },
+                  y: { type: "integer", minimum: 0, maximum: GRID_SIZE - 1 },
+                },
+                additionalProperties: false,
+              },
+              soldiers: { type: "integer", minimum: 0 },
+              resources: resourceBundle,
+            },
+            additionalProperties: false,
+          },
+        },
+      } : {}),
     },
     additionalProperties: false,
   });

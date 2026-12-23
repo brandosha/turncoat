@@ -11,7 +11,7 @@ Seeded RNG is used for:
 * Phase 2a `MOBILIZE` processing order (which decides head-on edge-crossing interceptions).
 * Combat `chance(pct)` rolls, triangular tactical rolls $R = U_1 + U_2$ where $U_1, U_2 \sim \text{Uniform}(0.25, 0.75)$, stochastic kill rounding, and target tie-breaks.
 * Retreat destination selection among tied priority squares.
-* Cross-player `TRANSFER` tie-breaks when multiple consenting regiments of the same uniform share the largest soldier count.
+* Cross-player transfer tie-breaks when multiple consenting regiments of the same uniform share the largest soldier count.
 * Final campaign scoring tie-breaker (#5).
 
 ## 2. Core Data Model Notes
@@ -20,15 +20,16 @@ Seeded RNG is used for:
 * **Movement & Retreat Tracking:**
   * `originSquare`: Recorded per regiment during Phase 2a `MOBILIZE(dir)` for Retreat Destination Priority #1.
   * `visited_retreat_squares`: A per-turn set tracked per regiment during Phase 4 `COMBAT`. Whenever a regiment successfully retreats from a square, that square is added to `visited_retreat_squares` so the regiment cannot ping-pong infinitely across follow-up combats. Cleared at the end of each turn.
-* **Protocol Loadouts:** Each regiment stores protocol IDs and copies of any versions fixed at adoption. Live entries read the global registry. All entries resolve player `params` dynamically during Phase 3 `TRANSFERS` and Phase 4 `COMBAT`.
+* **Protocol Loadouts:** Each regiment stores protocol IDs and copies of any versions fixed at adoption. Live entries read the global registry. All entries resolve player `params` dynamically during Phase 4 `COMBAT`.
 
 ## 3. Resolution Ordering & Snapshots
 
-* **Phase 3 Atomic Transfers:** All `TRANSFER` orders evaluate against **pre-Phase-3 snapshots** of regiment positions, inventories, soldier counts, and mutual `STAND_DOWN` checks so simultaneous transfers resolve atomically before `COMBAT` without order-dependent exploits.
+* **Phase 1b Transfers:** Separate logistics orders validate after parameter updates against starting positions, soldiers, and stock. Cross-player handoffs check the recipient’s `accept_from` list independently of combat protocols. The engine applies all accepted debits before pooling incoming resources and troops per recipient. It calculates weighted strength and applies capacity once per recipient. A full same-owner troop transfer removes the donor and its main order before movement. After outgoing debits and before incoming credits, the engine records each regiment’s spendable stock. Order costs and combat losses reduce that stock. Incoming resources never increase it during the turn.
 * **Phase 4 Primary vs. Follow-Up Combat:**
   1. Resolve all primary triggered squares in deterministic coordinate order from `(0,0)` to `(5,5)`.
   2. Any retreat landing on an occupied square enqueues that destination square into a **Phase 4b** follow-up combat queue, resolved in FIFO / deterministic coordinate order until no follow-up checks remain.
-* **Auto-Clamp Overflow:** To avoid brittle exact-arithmetic rejections, any incoming resource gain (passive harvest, `RECRUIT`, `SPLIT`, `TRANSFER`, or loot) that exceeds $\text{soldiers} \times 50$ automatically drops **only the incoming excess** proportionally across the incoming resource types, preserving existing stockpiles.
+* **Phase 6 Harvest and Upkeep:** Surviving regiments that did not attack, get targeted, or attempt a retreat harvest at half yield on the tile where they finish. Split detachments inherit the parent’s combat restriction. Rations can draw from all available grain immediately after harvest.
+* **Auto-Clamp Overflow:** To avoid brittle exact-arithmetic rejections, any incoming resource gain (passive harvest, `RECRUIT`, `SPLIT`, transfers, or loot) that exceeds $\text{soldiers} \times 50$ automatically drops **only the incoming excess** proportionally across the incoming resource types, preserving existing stockpiles.
 
 ## 4. Protocol Expression Parser
 

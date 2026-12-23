@@ -19,47 +19,224 @@ function emptySub(thought = "Holding steady."): TurnSubmission {
 }
 
 describe("8-phase concurrent turn engine", () => {
-  it("harvests from the starting square at half yield after transfers", () => {
+  it("harvests the destination at half yield and feeds troops that evening", () => {
     const state = createInitialState(42, TEST_ROSTER);
     const clara = state.regiments.clara_reg_1!;
     clara.x = 2; clara.y = 2;
     clara.inventory.grain = 20;
     const recipient = { ...structuredClone(clara), id: "clara_reg_2" };
+    recipient.inventory.grain = 0;
     state.regiments[recipient.id] = recipient;
     const field = getTile(state, 2, 2);
     const destination = getTile(state, 3, 2);
     field.terrain = "Field";
     field.supply = field.maxSupply = 1000;
-    destination.terrain = "Pasture";
+    destination.terrain = "Field";
     destination.supply = destination.maxSupply = 600;
 
     const { nextState, events } = resolveTurn(state, {
-      clara: { private_thought: "Send the current grain and move the detachment.", orders: [
-        { regiment_id: clara.id, action: "TRANSFER", target_regiment_id: recipient.id, resources: { grain: 20 } },
-        { regiment_id: recipient.id, action: "MOBILIZE", dir: "E" },
-      ] },
+      clara: {
+        private_thought: "Send the current grain and move the detachment.",
+        transfers: [{ regiment_id: clara.id, target_regiment_id: recipient.id, resources: { grain: 20 } }],
+        orders: [{ regiment_id: recipient.id, action: "MOBILIZE", dir: "E", ration: 3 }],
+      },
     });
 
-    assert.equal(events.some(e => e.type === "transfer"), false, "Movement separated the regiments before transfer");
+    const transferIndex = events.findIndex(e => e.type === "transfer");
+    assert.ok(transferIndex >= 0 && transferIndex < events.findIndex(e => e.type === "mobilize"));
     assert.equal(events.find(e => e.type === "harvest" && e.data.regimentId === recipient.id)?.data.stored, 50);
-    assert.equal(getTile(nextState, 3, 2).supply, 600);
-    assert.equal(getTile(nextState, 2, 2).supply, 900);
+    assert.equal(getTile(nextState, 3, 2).supply, 550);
+    assert.equal(getTile(nextState, 2, 2).supply, 950);
+    assert.equal(nextState.regiments[clara.id]!.inventory.grain, 40);
+    assert.equal(nextState.regiments[recipient.id]!.inventory.grain, 40);
 
     const tooMuch = resolveTurn(state, {
-      clara: { ...emptySub(), orders: [
-        { regiment_id: clara.id, action: "TRANSFER", target_regiment_id: recipient.id, resources: { grain: 50 } },
+      clara: { ...emptySub(), transfers: [
+        { regiment_id: clara.id, target_regiment_id: recipient.id, resources: { grain: 50 } },
       ] },
     });
     assert.ok(tooMuch.events.some(e => e.type === "transfer_rejected" && e.data.reason === "insufficient_resources"));
-    const transfer = resolveTurn(state, {
-      clara: { ...emptySub(), orders: [
-        { regiment_id: clara.id, action: "TRANSFER", target_regiment_id: recipient.id, resources: { grain: 20 } },
+  });
+
+  it("generates barren capitals and a seeded board-wide mix with fixed supply", () => {
+    const state = createInitialState(42, TEST_ROSTER);
+    const normal = state.board.filter(tile => !tile.capitalOwner && !tile.isCentralDepot);
+    const capitals = state.board.filter(tile => tile.capitalOwner);
+    const depots = state.board.filter(tile => tile.isCentralDepot);
+    assert.equal(capitals.length, 6);
+    assert.ok(capitals.every(tile => tile.terrain === "Capital" && tile.supply === 0 && tile.maxSupply === 0));
+    assert.ok(Object.values(state.regiments).every(reg => reg.inventory.gold === 75));
+    assert.ok(normal.every(tile => tile.supply === 400 && tile.maxSupply === 400));
+    for (const [terrain, count] of [["Mine", 6], ["Field", 8], ["Quarry", 6], ["Pasture", 6]] as const) {
+      assert.equal(normal.filter(tile => tile.terrain === terrain).length, count);
+    }
+    assert.deepEqual(depots.map(tile => [tile.terrain, tile.supply, tile.maxSupply]).sort(), [
+      ["Field", 1000, 1000], ["Field", 1000, 1000], ["Mine", 600, 600], ["Pasture", 600, 600],
+    ]);
+    assert.deepEqual(state.board, createInitialState(42, TEST_ROSTER).board);
+    assert.notDeepEqual(state.board, createInitialState(43, TEST_ROSTER).board);
+  });
+
+  it("can spend delivered gold and stone only on the following day", () => {
+    const state = createInitialState(42, TEST_ROSTER);
+    const clara = state.regiments.clara_reg_1!;
+    clara.inventory.gold = 30;
+    clara.inventory.stone = 0;
+    const donor = { ...structuredClone(clara), id: "clara_reg_2", inventory: { stone: 50, gold: 45, grain: 20, wool: 0 } };
+    state.regiments[donor.id] = donor;
+    const wallEdge = clara.x === 5 ? "W" : "E";
+    const delivery = { regiment_id: donor.id, target_regiment_id: clara.id, resources: { gold: 45, stone: 50 } };
+    const recruit = { regiment_id: clara.id, action: "RECRUIT", count: 5 } as const;
+    const build = { regiment_id: clara.id, action: "BUILD_WALL", edge: wallEdge } as const;
+
+    const day1 = resolveTurn(state, { clara: { ...emptySub(), transfers: [delivery], orders: [recruit] } });
+    assert.equal(day1.nextState.regiments[clara.id]?.soldiers, 10);
+    assert.equal(day1.nextState.regiments[clara.id]?.inventory.gold, 75);
+    assert.ok(day1.events.some(event => event.type === "recruit_rejected" && event.data.reason === "insufficient_spending_stock"));
+    const day2 = resolveTurn(day1.nextState, { clara: { ...emptySub(), orders: [recruit] } });
+    assert.equal(day2.nextState.regiments[clara.id]?.soldiers, 15);
+    assert.equal(day2.nextState.regiments[clara.id]?.inventory.gold, 0);
+
+    const wallDay1 = resolveTurn(state, { clara: { ...emptySub(), transfers: [delivery], orders: [build] } });
+    assert.ok(!wallDay1.events.some(event => event.type === "build_wall"));
+    const wallDay2 = resolveTurn(wallDay1.nextState, { clara: { ...emptySub(), orders: [build] } });
+    assert.ok(wallDay2.events.some(event => event.type === "build_wall"));
+  });
+
+  it("deducts battle losses from spending stock even when the regiment received gold", () => {
+    const state = createInitialState(42, TEST_ROSTER);
+    const clara = state.regiments.clara_reg_1!;
+    const vance = state.regiments.vance_reg_1!;
+    clara.x = 2; clara.y = 2;
+    vance.x = 3; vance.y = 2;
+    clara.inventory.gold = 60;
+    const capital = getTile(state, 2, 2);
+    capital.capitalOwner = "clara";
+    const donor = { ...structuredClone(clara), id: "clara_reg_2", y: 3 };
+    donor.inventory.gold = 100;
+    state.regiments[donor.id] = donor;
+    state.protocols.peace = { id: "peace", name: "Peace", author: "clara", version: 1, retreat: "", stand_down: "TRUE", focus: "", attack: "" };
+    state.protocols.raid = { id: "raid", name: "Raid", author: "vance", version: 1, retreat: "", stand_down: "", focus: "", attack: "round IS 1" };
+    clara.protocolIds = ["peace"];
+    vance.protocolIds = ["raid"];
+
+    const { nextState, events } = resolveTurn(state, {
+      clara: { ...emptySub(),
+        transfers: [{ regiment_id: donor.id, target_regiment_id: clara.id, resources: { gold: 100 } }],
+        orders: [{ regiment_id: clara.id, action: "RECRUIT", count: 4 }],
+      },
+      vance: { ...emptySub(), orders: [{ regiment_id: vance.id, action: "MOBILIZE", dir: "W" }] },
+    });
+    assert.ok(nextState.regiments[clara.id]!.inventory.gold > 60);
+    assert.ok(nextState.regiments[clara.id]!.soldiers < 10);
+    assert.ok(events.some(event => event.type === "recruit_rejected" && event.data.reason === "insufficient_spending_stock"));
+  });
+
+  it("sends adjacent cargo through gates with consent, without forwarding incoming stock", () => {
+    const state = createInitialState(42, TEST_ROSTER);
+    const clara = state.regiments.clara_reg_1!;
+    const vance = state.regiments.vance_reg_1!;
+    clara.x = 1; clara.y = 2;
+    vance.x = 2; vance.y = 2;
+    vance.inventory.gold = 0;
+    const depot = { ...structuredClone(vance), id: "vance_reg_2", x: 3 };
+    state.regiments[depot.id] = depot;
+    getTile(state, 3, 2).supply = 0;
+    state.walls["2,2:W"] = { hp: 25, active: true, trimKey: "Navy" };
+    const cargo = { stone: 4, gold: 6, grain: 12, wool: 3 };
+    const turns: Record<string, TurnSubmission> = {
+      clara: {
+        ...emptySub(),
+        transfers: [{ regiment_id: clara.id, target_uniform: "Navy/Navy", target_coord: { x: 2, y: 2 }, resources: cargo }],
+      },
+      vance: {
+        ...emptySub(),
+        orders: [{ regiment_id: vance.id, action: "RECOVER", accept_from: ["Crimson/Crimson"] }],
+        transfers: [{ regiment_id: vance.id, target_regiment_id: depot.id, resources: { gold: 6 } }],
+      },
+    };
+
+    const blocked = resolveTurn(state, turns);
+    assert.ok(blocked.events.some(e => e.type === "transfer_rejected" && e.data.reason === "active_wall"));
+    state.walls["2,2:W"].trimKey = "Crimson";
+    const delivered = resolveTurn(state, turns);
+    assert.deepEqual(delivered.events.find(e => e.type === "transfer")?.data.resources, cargo);
+    assert.ok(delivered.events.some(e => e.type === "transfer_rejected" && e.data.senderId === vance.id && e.data.reason === "insufficient_resources"));
+    assert.equal(delivered.nextState.regiments[depot.id]?.inventory.gold, 0);
+
+    const military = resolveTurn(state, {
+      ...turns,
+      clara: { ...turns.clara!, transfers: [{ ...turns.clara!.transfers![0]!, soldiers: 1 }] },
+    });
+    assert.ok(military.events.some(e => e.type === "transfer_rejected" && e.data.reason === "troops_require_same_tile"));
+
+    const refused = resolveTurn(state, {
+      ...turns,
+      vance: { ...turns.vance!, orders: [] },
+    });
+    assert.ok(refused.events.some(e => e.type === "transfer_rejected" && e.data.reason === "no_eligible_recipient"));
+  });
+
+  it("lets opposing regiments exchange cargo by consent and still fight afterward", () => {
+    const state = createInitialState(42, TEST_ROSTER);
+    const clara = state.regiments.clara_reg_1!;
+    const vance = state.regiments.vance_reg_1!;
+    clara.x = vance.x = 2;
+    clara.y = vance.y = 2;
+    const { events, nextState } = resolveTurn(state, {
+      clara: {
+        ...emptySub(),
+        transfers: [{ regiment_id: clara.id, target_uniform: "Navy/Navy", resources: { grain: 10 } }],
+        orders: [{ regiment_id: clara.id, action: "MOBILIZE", dir: "stay" }],
+      },
+      vance: {
+        ...emptySub(),
+        orders: [{ regiment_id: vance.id, action: "RECOVER", accept_from: ["Crimson/Crimson"] }],
+      },
+    });
+    const shipment = events.findIndex(e => e.type === "transfer");
+    assert.ok(shipment >= 0 && shipment < events.findIndex(e => e.type === "combat"));
+    const actions = nextState.lastTurnCombatReceipts[0]?.rounds[0]?.actions;
+    assert.equal(actions?.filter(action => action.tier === "ATTACK").length, 2);
+  });
+
+  it("merges a same-tile donor and its cargo before the receiver moves", () => {
+    const state = createInitialState(42, TEST_ROSTER);
+    const receiver = state.regiments.clara_reg_1!;
+    receiver.x = 2; receiver.y = 2;
+    getTile(state, 2, 2).supply = 0;
+    getTile(state, 3, 2).supply = 0;
+    const donor = { ...structuredClone(receiver), id: "clara_reg_2", soldiers: 4, strength: 3 };
+    donor.uniform = { coat: "Crimson", trim: "Navy" };
+    donor.inventory = { grain: 15, gold: 7, stone: 2, wool: 23 };
+    state.regiments[donor.id] = donor;
+    const { nextState, events } = resolveTurn(state, {
+      clara: { ...emptySub(), transfers: [
+        { regiment_id: donor.id, target_regiment_id: receiver.id, soldiers: 4 },
+      ], orders: [
+        { regiment_id: donor.id, action: "MOBILIZE", dir: "W" },
+        { regiment_id: receiver.id, action: "MOBILIZE", dir: "E" },
       ] },
     });
-    const shipped = transfer.events.find(e => e.type === "transfer");
-    assert.ok(shipped);
-    assert.deepEqual(shipped.data.resources, { grain: 20, gold: 0, stone: 0, wool: 0 });
-    assert.equal(transfer.nextState.regiments[clara.id]!.inventory.grain, 40);
+    const merged = nextState.regiments[receiver.id]!;
+    assert.equal(nextState.regiments[donor.id], undefined);
+    assert.deepEqual([merged.x, merged.y, merged.soldiers, merged.strength], [3, 2, 14, 7]);
+    assert.deepEqual(merged.inventory, { stone: 52, gold: 82, grain: 81, wool: 43 });
+    assert.deepEqual(merged.uniform, receiver.uniform);
+    assert.deepEqual(merged.protocolIds, receiver.protocolIds);
+    assert.ok(events.some(e => e.type === "transfer" && e.data.merged === true));
+    assert.ok(!events.some(e => e.data.regimentId === donor.id && ["mobilize", "harvest"].includes(e.type)));
+
+    receiver.inventory.wool = 60;
+    const cycle = resolveTurn(state, {
+      clara: { ...emptySub(), transfers: [
+        { regiment_id: donor.id, target_regiment_id: receiver.id, soldiers: 4 },
+        { regiment_id: receiver.id, target_regiment_id: donor.id, soldiers: 10 },
+      ] },
+    });
+    assert.equal(cycle.events.filter(e => e.type === "transfer_rejected" && e.data.reason === "recipient_is_merging").length, 2);
+    assert.ok(cycle.nextState.regiments[donor.id]);
+    assert.ok(cycle.nextState.regiments[receiver.id]);
   });
 
   it("denies harvest to attackers, targets, and retreaters while allowing a bystander to harvest", () => {
@@ -118,7 +295,7 @@ describe("8-phase concurrent turn engine", () => {
     assert.ok(nextState.lastTurnCombatReceipts.length >= 1);
   });
 
-  it("executes Phase 3 TRANSFERS before Phase 4 COMBAT and allows disguised spy interception", () => {
+  it("allows a disguised spy to intercept a transfer by uniform", () => {
     const state = createInitialState(42, TEST_ROSTER);
     const clara = state.regiments["clara_reg_1"]!;
     const vance = state.regiments["vance_reg_1"]!;
@@ -152,7 +329,8 @@ describe("8-phase concurrent turn engine", () => {
     const { nextState } = resolveTurn(state, {
       clara: {
         private_thought: "Funding Navy",
-        orders: [{ regiment_id: "clara_reg_1", action: "TRANSFER", target_uniform: "Navy/Navy", resources: { gold: 80 } }],
+        transfers: [{ regiment_id: "clara_reg_1", target_uniform: "Navy/Navy", resources: { gold: 80 } }],
+        orders: [],
       },
       vance: {
         private_thought: "Accepting gold",
@@ -371,13 +549,8 @@ describe("8-phase concurrent turn engine", () => {
     assert.equal(nextState.finalRankings![2]!.advances, false);
   });
 
-  it("allows free SPLIT up to 4 regiments and initializes boosted Field Grain", () => {
+  it("allows free SPLIT up to 4 regiments", () => {
     let state = createInitialState(42, TEST_ROSTER);
-    const stdField = state.board.find(t => t.terrain === "Field" && !t.isCentralDepot)!;
-    const depotField = state.board.find(t => t.terrain === "Field" && t.isCentralDepot)!;
-    assert.equal(stdField.supply, 450);
-    assert.equal(depotField.supply, 1000);
-
     state.regiments["clara_reg_1"]!.inventory.gold = 0;
     const parent = state.regiments.clara_reg_1!;
     getTile(state, parent.x, parent.y).supply = 0;

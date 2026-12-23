@@ -119,6 +119,7 @@
     .tile:hover, .tile.selected { border-color: var(--accent); }
     .tile.terrain-Field { background: #18231a; }
     .tile.terrain-Mine { background: #262117; }
+    .tile.terrain-Capital { background: #25252b; }
     .tile.terrain-Quarry { background: #1e2128; }
     .tile.terrain-Pasture { background: #1a2425; }
     .tile.depot { box-shadow: inset 0 0 0 1px rgba(224, 169, 76, 0.45); }
@@ -342,7 +343,7 @@
       Charcoal: { bg: "#374151", fg: "#fff", border: "#9ca3af" },
     };
 
-    const TERRAIN_SHORT = { Field: "Fld", Mine: "Mine", Quarry: "Qry", Pasture: "Pst" };
+    const TERRAIN_SHORT = { Field: "Fld", Mine: "Mine", Quarry: "Qry", Pasture: "Pst", Capital: "Cap" };
 
     let runs = [];
     let currentRun = null;

@@ -135,6 +135,7 @@ export interface CombatSquareResult {
   receipt: CombatReceipt;
   followUpCoords: Coord[];
   harvestBlockedRegimentIds: Set<string>;
+  resourcesLost: Map<string, Inventory>;
 }
 
 export function resolveCombatSquare(
@@ -164,6 +165,7 @@ export function resolveCombatSquare(
   const rounds: CombatRoundLog[] = [];
   const followUpCoords: Coord[] = [];
   const harvestBlockedRegimentIds = new Set<string>();
+  const resourcesLost = new Map<string, Inventory>();
 
   for (let round = 1; round <= COMBAT_SAFETY_MAX_ROUNDS; round++) {
     const active = participants.filter(p => p.reg.soldiers > 0 && !p.retreated);
@@ -410,6 +412,7 @@ export function resolveCombatSquare(
       dropped[r] = amt;
       victim.reg.inventory[r] -= amt;
     }
+    resourcesLost.set(victim.reg.id, dropped);
 
     // Sum kills inflicted on this victim by eligible hold-the-field killers
     let eligibleTotalKills = 0;
@@ -468,7 +471,7 @@ export function resolveCombatSquare(
     rounds,
   };
 
-  return { receipt, followUpCoords, harvestBlockedRegimentIds };
+  return { receipt, followUpCoords, harvestBlockedRegimentIds, resourcesLost };
 }
 
 export function checkEliminations(state: GameState): void {
