@@ -760,9 +760,14 @@ export function computeFinalRankings(state: GameState, rng: Rng): PlayerRanking[
     return b.tie - a.tie;
   });
 
+  // Endgame Shot Clock: if <= 2 players remain alive, up to 2 advance;
+  // if 3+ players survive to Day 25, only Rank #1 advances.
+  const aliveTotal = rows.filter(r => r.alive).length;
+  const slotsAvailable = aliveTotal <= MAX_SURVIVORS_TO_ADVANCE ? MAX_SURVIVORS_TO_ADVANCE : 1;
+
   let advancedCount = 0;
   return rows.map((row, idx) => {
-    const advances = row.alive && advancedCount < MAX_SURVIVORS_TO_ADVANCE;
+    const advances = row.alive && advancedCount < slotsAvailable;
     if (advances) advancedCount++;
     return {
       rank: idx + 1,

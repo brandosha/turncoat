@@ -586,22 +586,22 @@ export function createInitialState(seed: number, rawRoster: unknown): GameState 
   const board: Tile[] = [];
   for (let y = 0; y < GRID_SIZE; y++) {
     for (let x = 0; x < GRID_SIZE; x++) {
-      board.push({ x, y, terrain: "Field", supply: 1000, maxSupply: 1000, isCentralDepot: false });
+      board.push({ x, y, terrain: "Field", supply: 250, maxSupply: 250, isCentralDepot: false });
     }
   }
 
   for (const c of mineCoords) {
     const t = board[tileIndex(c.x, c.y)]!;
     t.terrain = "Mine";
-    t.supply = 2000;
-    t.maxSupply = 2000;
+    t.supply = 800;
+    t.maxSupply = 800;
   }
 
   for (const [i, c] of CENTRAL_DEPOT_COORDS.entries()) {
     const t = board[tileIndex(c.x, c.y)]!;
     t.terrain = depotTerrains[i]!;
-    t.supply = 2000;
-    t.maxSupply = 2000;
+    t.supply = 600;
+    t.maxSupply = 600;
     t.isCentralDepot = true;
   }
 
@@ -631,8 +631,8 @@ export function createInitialState(seed: number, rawRoster: unknown): GameState 
         const c = coords[i]!;
         const t = board[tileIndex(c.x, c.y)]!;
         t.terrain = assigned[i]!;
-        t.supply = 1000;
-        t.maxSupply = 1000;
+        t.supply = 250;
+        t.maxSupply = 250;
       }
     }
   }

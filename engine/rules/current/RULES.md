@@ -22,7 +22,10 @@ Turncoat is a concurrent-turn, **6-player** industrial war-room social-deduction
 
   5. **Random tie-breaker**.
 
-* **Multi-Campaign Advancement (Up to Top 2 of 6):** At the end of the campaign, up to the **Top 2** surviving players advance to the next campaign. If fewer than 2 players survive (e.g., due to simultaneous eliminations on the final turn), **only the surviving players advance**, and all remaining seats in the 6-player roster are filled by new entrants. The board, walls, tile `supply`, regiments, uniforms, and inventories reset cleanly between campaigns—only player identities, memories, and reputations carry over.
+* **Multi-Campaign Advancement (Endgame Shot Clock):**
+  * **Early End ($\le 2$ Survivors):** Up to the **Top 2** surviving players advance to the next campaign (if only 1 survives, only that survivor advances).
+  * **Day 25 Expiry (3+ Survivors):** If **3 or more players** remain alive at the end of Day 25, **only Rank #1 advances**—Rank #2 and below are eliminated. *(This shot clock forces #2 and #3 to eliminate a rival before Day 25 so the campaign ends early with 2 advancing survivors.)*
+  * Remaining seats in the 6-player roster are filled by new entrants. The board, walls, tile `supply`, regiments, uniforms, and inventories reset cleanly between campaigns—only player identities, memories, and reputations carry over.
 
 ## 2. The Board, Breachable Walls & Resources
 
@@ -37,13 +40,13 @@ The board is a $6 \times 6$ **grid** (`0..5, 0..5`) totaling 36 squares, with `(
 
 * **Starting Mines, Loadouts & Map Layout:**
 
-  * **6 Starting Mines (Only Gold on the Board):** Each of the 6 players begins on Day 1 on their own **Mine** square, evenly spaced along the outer ring (minimum Manhattan distance of `3` between spawns). These 6 squares are the **only Mines** on the entire board, each starting at `supply = 2000`, `max_supply = 2000`.
+  * **6 Starting Mines (Only Gold on the Board):** Each of the 6 players begins on Day 1 on their own **Mine** square, evenly spaced along the outer ring (minimum Manhattan distance of `3` between spawns). These 6 squares are the **only Mines** on the entire board, each starting at `supply = 800`, `max_supply = 800`.
 
   * **Turn 1 Starting Loadout:** Each player starts with **1 regiment** (`10` soldiers, `10` strength, `ration = 1`), a distinct solid signature `Uniform` (`Coat == Trim`, e.g., `Crimson/Crimson`, pre-bound to `$SELF`), baseline inventory (`50 Grain`, `50 Gold`), and 1 free pre-equipped **Starter Protocol** (`stand_down: "uniform IS $SELF"`, `attack: "uniform IS NOT $SELF"`). All players' Day 1 **starting uniforms and starting Mine coordinates** are publicly announced at the start of the campaign.
 
-  * **4 Central Depots (`(2,2), (2,3), (3,2), (3,3)`):** Always generated as **2 Fields (`Grain`)** and **2 Pastures (`Wool`)**, each starting at `supply = 2000`, `max_supply = 2000`.
+  * **4 Central Depots (`(2,2), (2,3), (3,2), (3,3)`):** Always generated as **2 Fields (`Grain`)** and **2 Pastures (`Wool`)**, each starting at `supply = 600`, `max_supply = 600`.
 
-  * **26 Standard Squares:** Semi-balanced distribution of **Quarries**, **Fields**, and **Pastures** (guaranteeing every quadrant has access to all three types), each starting at `supply = 1000`, `max_supply = 1000`.
+  * **26 Standard Squares:** Semi-balanced distribution of **Quarries**, **Fields**, and **Pastures** (guaranteeing every quadrant has access to all three types), each starting at `supply = 250`, `max_supply = 250`.
 
 * **Finite Tile `supply` & Exponential Decay:** Every square tracks a finite resource `supply` pool against its `max_supply`.
 
@@ -61,7 +64,7 @@ The board is a $6 \times 6$ **grid** (`0..5, 0..5`) totaling 36 squares, with `(
 
   * **Movement Block:** `MOBILIZE` and `RETREAT` **cannot** cross an **active** wall.
 
-  * **Vision Block:** **Active** walls symmetrically block adjacent soldier counts, uniform visibility, last actions, and exact supply across that shared edge.
+  * **Vision Block:** **Active** walls symmetrically block line-of-sight paths across that shared edge (affecting both Manhattan distance 1 and distance 2 vision).
 
   * **Mass-Based Building & Breaching:** Both `BUILD_WALL` and `BREACH_WALL` scale with regiment mass using $\max(1, \lfloor \text{soldiers} \times 2.4 \times \text{str\_mult} \rfloor)$ (so a fresh 10-soldier regiment builds or breaches `30 HP` in a single action—activating a `25 HP` wall immediately—while tiny 1–3 soldier scouts still only manage `3–9 HP`). `BUILD_WALL` adds up to that amount of HP (capped at `50 HP`, costing `2 Stone` per HP added, activating the wall once it hits `25 HP`), while `BREACH_WALL` subtracts that amount of HP from any wall with `HP > 0` (including inactive walls under construction) down to `0 HP`. Because turns resolve in **`MOBILIZE`** $\rightarrow$ **`BUILD_WALL`** $\rightarrow$ **`BREACH_WALL`** order, a wall breached to `0 HP` is guaranteed to be passable at the start of the next turn before any rebuild occurs.
 
@@ -124,9 +127,9 @@ Players **never** see other players' identities or regiment IDs on the board—o
 
 * **Global Terrain, Walls & Coarse Supply Visibility:** All players see the full $6 \times 6$ board's **terrain types, wall HP / `active` state, and coarse tile `supply` tier** (`Full`: 76–100%, `High`: 51–75%, `Med`: 26–50%, `Low`: 1–25%, `Empty`: 0%) every turn. Exact numeric `supply` is visible **only** on squares within a regiment's vision.
 
-* **Same-Square & Unwalled Adjacent Vision:** On its own square and on any of the 4 orthogonally adjacent squares (N, S, E, W) **not** blocked by an **active** wall, a regiment sees the exact tile `supply` plus the **total non-own soldier count and distinct actions taken on the previous turn, grouped by `{ coat, trim }` uniform**. Individual enemy regiment boundaries and IDs are never revealed.
+* **Manhattan Distance 2 Vision (Path-Blocked by Active Walls):** A regiment has vision on its own square and on any square within **Manhattan distance 2** reachable via an unblocked 1-step or 2-step orthogonal path (crossing no **active** walls). On every visible square, the regiment sees exact tile `supply` plus the **total non-own soldier count and distinct actions taken on the previous turn, grouped by `{ coat, trim }` uniform**. Individual enemy regiment boundaries and IDs are never revealed.
 
-* **Public Kill Leaderboard:** At the end of every turn, all players see the current `Total Enemy Soldiers Killed` scoreboard by **commander name** along with each commander's live **projected `rank`** and **`advancing`** status (`Top 2` tie-broken by the campaign scoring rules, without revealing exact enemy soldier counts, resources, or uniforms).
+* **Public Kill Leaderboard:** At the end of every turn, all players see the current `Total Enemy Soldiers Killed` scoreboard by **commander name** along with each commander's live **projected `rank`** and **`advancing`** status (reflecting the Endgame Shot Clock: if 3+ players are still alive, only `#1` is projected to advance on Day 25; reducing the field to $\le 2$ survivors advances both). Exact enemy soldier counts, resources, and uniforms are never revealed.
 
 * **Private Telegraphs & Protocol Sharing:** Concurrent with turn orders, each player may send up to **3 private Telegraphs per turn** (max **2–3 sentences** each), addressed by **commander name** (never uniform color) and delivered at the start of the next turn. A Telegraph may optionally attach a protocol from the sender's library (`SEND_PROTOCOL(commander_name, protocol_id)`). Receiving a protocol adds it to the recipient's library without auto-equipping it.
 
@@ -294,4 +297,4 @@ Each regiment's dropped loot is resolved individually based on casualties suffer
 
 7. **End-of-Turn Intel** — Deliver updated map state (terrain, walls, coarse global `supply`), fog-of-war uniform totals / `last_actions` / exact `supply` on visible tiles, the **Public Kill Leaderboard**, combat logs, loot payouts, public Dispatches, and synced protocol libraries (silently reflecting any `PATCH_PROTOCOL` updates).
 
-8. **Campaign End Check ($\le 2$ Survivors or Day 25)** — If **2 or fewer players** remain alive, or if Day 25 has concluded, end the campaign immediately, rank surviving players, and advance **only the surviving players** (up to 2) to the next campaign, filling all remaining seats with new entrants.
+8. **Campaign End Check ($\le 2$ Survivors or Day 25)** — If **2 or fewer players** remain alive, end the campaign immediately and advance all surviving players (up to 2). If Day 25 concludes with **3 or more players** still alive, end the campaign and advance **only Rank #1** (all remaining seats in the next 6-player campaign are filled by new entrants).

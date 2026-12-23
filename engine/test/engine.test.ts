@@ -170,20 +170,58 @@ describe("8-phase concurrent turn engine", () => {
     assert.equal(nextState.finalRankings[2]!.advances, false);
   });
 
-  it("hides exact supply outside vision and strips enemy owner/regiment_id from Fog of War snapshots", () => {
+  it("hides exact supply outside vision, supports Manhattan-2 path-blocked vision, and strips enemy owner/regiment_id", () => {
     const state = createInitialState(42, TEST_ROSTER);
     const clara = state.regiments["clara_reg_1"]!;
     const vance = state.regiments["vance_reg_1"]!;
+    const orla = state.regiments["orla_reg_1"]!;
     clara.x = 2; clara.y = 2;
-    vance.x = 2; vance.y = 3; // unwalled adjacent S
+    vance.x = 2; vance.y = 4; // Manhattan distance 2 south
+    orla.x = 3; orla.y = 3;  // Manhattan distance 2 diagonal SE
     state.lastTurnActions["vance_reg_1"] = "BREACH_WALL";
 
     const snap = buildPlayerSnapshot(state, "clara");
-    const adjIntel = snap.visibleSquares.find(s => s.x === 2 && s.y === 3)!;
-    assert.ok(adjIntel);
-    assert.equal(adjIntel.otherUniforms["Navy/Navy"]?.soldiers, 10);
-    assert.deepEqual(adjIntel.otherUniforms["Navy/Navy"]?.last_actions, ["BREACH_WALL"]);
+    const dist2South = snap.visibleSquares.find(s => s.x === 2 && s.y === 4)!;
+    assert.ok(dist2South);
+    assert.equal(dist2South.otherUniforms["Navy/Navy"]?.soldiers, 10);
+    assert.deepEqual(dist2South.otherUniforms["Navy/Navy"]?.last_actions, ["BREACH_WALL"]);
+    assert.ok(snap.visibleSquares.find(s => s.x === 3 && s.y === 3));
     // Ensure snapshot JSON does not expose enemy regiment_id
     assert.equal(JSON.stringify(snap).includes("vance_reg_1"), false);
+
+    // Active wall between (2,2) and (2,3) should block straight-south Manhattan-2 vision to (2,4)
+    state.walls["2,2|2,3"] = { hp: 30, active: true };
+    const walledSnap = buildPlayerSnapshot(state, "clara");
+    assert.equal(walledSnap.visibleSquares.find(s => s.x === 2 && s.y === 4), undefined);
+    // Diagonal (3,3) is still reachable via (2,2)->(3,2)->(3,3)
+    assert.ok(walledSnap.visibleSquares.find(s => s.x === 3 && s.y === 3));
+  });
+
+  it("advances only Rank #1 when 3+ players survive to Day 25 (Endgame Shot Clock)", () => {
+    const state = createInitialState(42, TEST_ROSTER);
+    state.day = 25;
+    for (const id of ["bram", "ines", "dax"]) {
+      delete state.regiments[`${id}_reg_1`];
+      state.players[id]!.alive = false;
+      state.players[id]!.eliminatedDay = 20;
+    }
+    state.players["clara"]!.kills = 15;
+    state.players["vance"]!.kills = 8;
+    state.players["orla"]!.kills = 3;
+
+    const { nextState } = resolveTurn(state, {
+      clara: emptySub(),
+      vance: emptySub(),
+      orla: emptySub(),
+    });
+
+    assert.equal(nextState.finished, true);
+    assert.equal(nextState.endedReason, "day_limit");
+    assert.equal(nextState.finalRankings![0]!.playerId, "clara");
+    assert.equal(nextState.finalRankings![0]!.advances, true);
+    assert.equal(nextState.finalRankings![1]!.playerId, "vance");
+    assert.equal(nextState.finalRankings![1]!.advances, false);
+    assert.equal(nextState.finalRankings![2]!.playerId, "orla");
+    assert.equal(nextState.finalRankings![2]!.advances, false);
   });
 });

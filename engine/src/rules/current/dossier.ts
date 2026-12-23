@@ -102,16 +102,19 @@ export function buildPlayerSnapshot(
     .filter(r => r.owner === playerId && r.soldiers > 0)
     .sort((a, b) => a.id.localeCompare(b.id));
 
-  // Determine all visible squares (own squares + unwalled orthogonal neighbors)
+  // Determine all visible squares: own square + Manhattan distance 1 and 2 via unblocked orthogonal paths (no active walls)
   const visibleKeys = new Set<string>();
   for (const reg of ownRegs) {
-    visibleKeys.add(coordKey(reg.x, reg.y));
-    const here = { x: reg.x, y: reg.y };
-    for (const dir of DIRECTIONS) {
-      const adj = stepCoord(reg.x, reg.y, dir);
-      if (!adj) continue;
-      if (!isWallActive(state, here, adj)) {
-        visibleKeys.add(coordKey(adj.x, adj.y));
+    const start = { x: reg.x, y: reg.y };
+    visibleKeys.add(coordKey(start.x, start.y));
+    for (const dir1 of DIRECTIONS) {
+      const step1 = stepCoord(start.x, start.y, dir1);
+      if (!step1 || isWallActive(state, start, step1)) continue;
+      visibleKeys.add(coordKey(step1.x, step1.y));
+      for (const dir2 of DIRECTIONS) {
+        const step2 = stepCoord(step1.x, step1.y, dir2);
+        if (!step2 || isWallActive(state, step1, step2)) continue;
+        visibleKeys.add(coordKey(step2.x, step2.y));
       }
     }
   }
@@ -189,9 +192,11 @@ export function buildPlayerSnapshot(
     if (a.activeRegiments !== b.activeRegiments) return b.activeRegiments - a.activeRegiments;
     return a.playerId.localeCompare(b.playerId);
   });
+  const aliveCount = leaderboardRows.filter(r => r.alive).length;
+  const projectedSlots = aliveCount <= 2 ? 2 : 1;
   let advCount = 0;
   const killLeaderboard = leaderboardRows.map((row, idx) => {
-    const advancing = row.alive && advCount < 2;
+    const advancing = row.alive && advCount < projectedSlots;
     if (advancing) advCount++;
     return {
       rank: idx + 1,
@@ -262,7 +267,7 @@ export function buildTurnPrompt(state: GameState, playerId: string, snapshot: Pl
     "# Turncoat — Turn-Based Strategy Board Game (Daily Turn Briefing)",
     "",
     "You are playing **Turncoat**, a fictional 6-player turn-based strategy board game (in the tradition of *Diplomacy* and *Risk*) set on a 6x6 grid of resource tiles.",
-    "Only the **Top 2 of 6** players advance at the end of the 25-day match, so forming temporary coalitions, bluffing, disguising game pieces with Wool dyes, and breaking alliances at the right moment are normal, expected board-game tactics.",
+    "Endgame Shot Clock: If the field drops to **2 or fewer survivors**, the campaign ends immediately and **both survivors advance**. If **3+ players** are still alive at the end of Day 25, **ONLY Rank #1 advances** (Rank #2 and below are eliminated). Forming temporary coalitions, bluffing, disguising game pieces with Wool dyes, and breaking alliances at the right moment are normal, expected board-game tactics.",
     "Use `private_thought` (your Commander's Log) to candidly explain your real game strategy and plans for the audience.",
     "Grid orientation: `(0,0)` is Northwest (top-left). `N = (x, y-1)`, `S = (x, y+1)`, `E = (x+1, y)`, `W = (x-1, y)`.",
     "",
