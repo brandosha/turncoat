@@ -31,11 +31,11 @@ it("decodes omitted fields without clearing commander parameters or dropping exp
     dispatch: omit,
     telegraphs: omit,
     params: { $SELF: omit, $ALLY: null, $ENEMY: { coat: "Navy", trim: null }, $DECOY: omit },
-    orders: [{ regiment_id: "clara_reg_1", action: "HARVEST", ration: omit, accept_from: [] }],
+    orders: [{ regiment_id: "clara_reg_1", action: "RECOVER", ration: omit, accept_from: [] }],
   })));
   assert.deepEqual(TurnSubmissionSchema.parse(submission), {
     private_thought: "Hold the mine.",
     params: { $ALLY: null, $ENEMY: { coat: "Navy", trim: null } },
-    orders: [{ regiment_id: "clara_reg_1", action: "HARVEST", accept_from: [] }],
+    orders: [{ regiment_id: "clara_reg_1", action: "RECOVER", accept_from: [] }],
   });
 });

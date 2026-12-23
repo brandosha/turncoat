@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { isMutualStandDown } from "../src/rules/current/combat.js";
 import { buildPlayerSnapshot } from "../src/rules/current/dossier.js";
 import { resolveTurn } from "../src/rules/current/engine.js";
-import { type CommanderConfig, createInitialState, type TurnSubmission } from "../src/rules/current/model.js";
+import { type CommanderConfig, createInitialState, getTile, Rng, type TurnSubmission } from "../src/rules/current/model.js";
 
 const TEST_ROSTER: CommanderConfig[] = [
   { id: "clara", name: "Clara Mercer", color: "Crimson", profile: "Saboteur" },
@@ -18,6 +19,89 @@ function emptySub(thought = "Holding steady."): TurnSubmission {
 }
 
 describe("8-phase concurrent turn engine", () => {
+  it("harvests from the starting square at half yield after transfers", () => {
+    const state = createInitialState(42, TEST_ROSTER);
+    const clara = state.regiments.clara_reg_1!;
+    clara.x = 2; clara.y = 2;
+    clara.inventory.grain = 20;
+    const recipient = { ...structuredClone(clara), id: "clara_reg_2" };
+    state.regiments[recipient.id] = recipient;
+    const field = getTile(state, 2, 2);
+    const destination = getTile(state, 3, 2);
+    field.terrain = "Field";
+    field.supply = field.maxSupply = 1000;
+    destination.terrain = "Pasture";
+    destination.supply = destination.maxSupply = 600;
+
+    const { nextState, events } = resolveTurn(state, {
+      clara: { private_thought: "Send the current grain and move the detachment.", orders: [
+        { regiment_id: clara.id, action: "TRANSFER", target_regiment_id: recipient.id, resources: { grain: 20 } },
+        { regiment_id: recipient.id, action: "MOBILIZE", dir: "E" },
+      ] },
+    });
+
+    assert.equal(events.some(e => e.type === "transfer"), false, "Movement separated the regiments before transfer");
+    assert.equal(events.find(e => e.type === "harvest" && e.data.regimentId === recipient.id)?.data.stored, 50);
+    assert.equal(getTile(nextState, 3, 2).supply, 600);
+    assert.equal(getTile(nextState, 2, 2).supply, 900);
+
+    const tooMuch = resolveTurn(state, {
+      clara: { ...emptySub(), orders: [
+        { regiment_id: clara.id, action: "TRANSFER", target_regiment_id: recipient.id, resources: { grain: 50 } },
+      ] },
+    });
+    assert.ok(tooMuch.events.some(e => e.type === "transfer_rejected" && e.data.reason === "insufficient_resources"));
+    const transfer = resolveTurn(state, {
+      clara: { ...emptySub(), orders: [
+        { regiment_id: clara.id, action: "TRANSFER", target_regiment_id: recipient.id, resources: { grain: 20 } },
+      ] },
+    });
+    const shipped = transfer.events.find(e => e.type === "transfer");
+    assert.ok(shipped);
+    assert.deepEqual(shipped.data.resources, { grain: 20, gold: 0, stone: 0, wool: 0 });
+    assert.equal(transfer.nextState.regiments[clara.id]!.inventory.grain, 40);
+  });
+
+  it("denies harvest to attackers, targets, and retreaters while allowing a bystander to harvest", () => {
+    const state = createInitialState(42, TEST_ROSTER);
+    const defender = state.regiments.clara_reg_1!;
+    const attacker = state.regiments.vance_reg_1!;
+    const bystander = state.regiments.orla_reg_1!;
+    defender.x = 2; defender.y = 2;
+    attacker.x = 3; attacker.y = 2;
+    bystander.x = 2; bystander.y = 2;
+    state.protocols.flee = {
+      id: "flee", name: "Flee", author: "clara", version: 1,
+      retreat: "round >= 1", stand_down: "", focus: "", attack: "",
+    };
+    state.protocols.raid = {
+      id: "raid", name: "Raid", author: "vance", version: 1,
+      retreat: "", stand_down: "", focus: "round IS 1 AND uniform IS 'Crimson/Crimson'", attack: "",
+    };
+    state.protocols.peace = {
+      id: "peace", name: "Peace", author: "orla", version: 1,
+      retreat: "", stand_down: "TRUE", focus: "", attack: "",
+    };
+    defender.protocolIds = ["flee"];
+    attacker.protocolIds = ["raid"];
+    bystander.protocolIds = ["peace"];
+    const { nextState, events } = resolveTurn(state, {
+      vance: { ...emptySub(), orders: [{ regiment_id: attacker.id, action: "MOBILIZE", dir: "W" }] },
+    });
+    assert.ok(nextState.lastTurnCombatReceipts.some(r => r.participants.some(p => p.retreated)));
+    assert.ok(events.some(e => e.type === "harvest" && e.data.regimentId === bystander.id));
+    assert.ok(!events.some(e => e.type === "harvest" && [defender.id, attacker.id].includes(String(e.data.regimentId))));
+
+    defender.protocolIds = ["peace"];
+    attacker.soldiers = 1;
+    attacker.strength = 0;
+    const raid = resolveTurn(state, {
+      vance: { ...emptySub(), orders: [{ regiment_id: attacker.id, action: "MOBILIZE", dir: "W" }] },
+    });
+    assert.ok(raid.nextState.regiments[defender.id]);
+    assert.ok(!raid.events.some(e => e.type === "harvest" && e.data.regimentId === defender.id));
+  });
+
   it("intercepts head-on MOBILIZE crossings instead of swapping squares", () => {
     const state = createInitialState(42, TEST_ROSTER);
     const clara = state.regiments["clara_reg_1"]!;
@@ -45,6 +129,7 @@ describe("8-phase concurrent turn engine", () => {
     clara.x = 2; clara.y = 2; clara.inventory.gold = 100;
     vance.x = 2; vance.y = 2; vance.soldiers = 10; vance.inventory.gold = 0;
     ines.x = 2; ines.y = 2; ines.soldiers = 15; ines.uniform = { coat: "Navy", trim: "Navy" }; ines.inventory.gold = 0;
+    getTile(state, 2, 2).terrain = "Field";
 
     // Mutual STAND_DOWN between Crimson/Crimson and Navy/Navy
     state.players["clara"]!.params.$ALLY = { coat: "Navy", trim: "Navy" };
@@ -118,6 +203,7 @@ describe("8-phase concurrent turn engine", () => {
     assert.ok(t2.nextState.players["vance"]!.knownProtocolIds.includes(protoId));
 
     // Day 3: Vance adopts it; Clara silently patches it in Phase 5
+    t2.nextState.players.dax!.knownProtocolIds.push(protoId);
     const t3 = resolveTurn(t2.nextState, {
       vance: {
         private_thought: "Adopting Clara's protocol",
@@ -132,6 +218,10 @@ describe("8-phase concurrent turn engine", () => {
           tiers: { stand_down: "uniform IN ($SELF, $ALLY) OR uniform IS 'Crimson/Crimson'", attack: "uniform IS NOT $SELF" },
         }],
       },
+      dax: {
+        ...emptySub(),
+        orders: [{ regiment_id: "dax_reg_1", action: "ADOPT_PROTOCOL", protocol_ids: [protoId], fixed_versions: [{ protocol_id: protoId, version: 1 }] }],
+      },
     });
 
     assert.equal(t3.nextState.protocols[protoId]!.version, 2);
@@ -142,6 +232,14 @@ describe("8-phase concurrent turn engine", () => {
     assert.match(synced.stand_down, /Crimson\/Crimson/);
     assert.equal(vance.protocolIds.length, 1); // original state untouched
     assert.deepEqual(t3.nextState.regiments["vance_reg_1"]!.protocolIds, [protoId]);
+    const dax = t3.nextState.regiments.dax_reg_1!;
+    assert.equal(dax.fixedProtocols?.[protoId]?.version, 1);
+    assert.equal(buildPlayerSnapshot(t3.nextState, "dax").ownRegiments[0]?.fixed_protocols?.[0]?.version, 1);
+    const author = t3.nextState.regiments.clara_reg_1!;
+    t3.nextState.players.clara!.params.$ALLY = { ...dax.uniform };
+    assert.equal(isMutualStandDown(t3.nextState, author, dax, Rng.fromSeed(1)), false);
+    t3.nextState.players.dax!.params.$ALLY = { ...author.uniform };
+    assert.equal(isMutualStandDown(t3.nextState, author, dax, Rng.fromSeed(1)), true);
   });
 
   it("ends campaign immediately when <= 2 survivors remain and ranks Top 2", () => {
@@ -281,6 +379,8 @@ describe("8-phase concurrent turn engine", () => {
     assert.equal(depotField.supply, 1000);
 
     state.regiments["clara_reg_1"]!.inventory.gold = 0;
+    const parent = state.regiments.clara_reg_1!;
+    getTile(state, parent.x, parent.y).supply = 0;
     for (let i = 0; i < 3; i++) {
       const r = resolveTurn(state, {
         clara: { private_thought: "split", orders: [{ regiment_id: "clara_reg_1", action: "SPLIT", soldiers: 2 }] },

@@ -15,6 +15,7 @@ import {
   coordKey,
   emptyInventory,
   formatUniform,
+  getLibraryProtocol,
   isMoveBlocked,
   stepCoord,
   strMult,
@@ -24,7 +25,7 @@ import { type EvalContext, evaluateTier } from "./protocol.js";
 function getRegimentProtocols(state: GameState, reg: Regiment): Protocol[] {
   const result: Protocol[] = [];
   for (const id of reg.protocolIds) {
-    const p = state.protocols[id];
+    const p = reg.fixedProtocols?.[id] ?? getLibraryProtocol(state, id);
     if (p) result.push(p);
   }
   return result;
@@ -133,6 +134,7 @@ function pickTarget(
 export interface CombatSquareResult {
   receipt: CombatReceipt;
   followUpCoords: Coord[];
+  harvestBlockedRegimentIds: Set<string>;
 }
 
 export function resolveCombatSquare(
@@ -161,6 +163,7 @@ export function resolveCombatSquare(
 
   const rounds: CombatRoundLog[] = [];
   const followUpCoords: Coord[] = [];
+  const harvestBlockedRegimentIds = new Set<string>();
 
   for (let round = 1; round <= COMBAT_SAFETY_MAX_ROUNDS; round++) {
     const active = participants.filter(p => p.reg.soldiers > 0 && !p.retreated);
@@ -202,6 +205,7 @@ export function resolveCombatSquare(
       }
 
       if (wantsRetreat) {
+        harvestBlockedRegimentIds.add(me.reg.id);
         const visited = visitedRetreats.get(me.reg.id) ?? new Set<string>();
         const dest = chooseRetreatDestination(state, me.reg, originSquares, visited, rng);
         if (dest) {
@@ -272,6 +276,8 @@ export function resolveCombatSquare(
     for (const me of active) {
       const dec = decisions.get(me.reg.id)!;
       if ((dec.tier === "FOCUS" || dec.tier === "ATTACK") && dec.target) {
+        harvestBlockedRegimentIds.add(me.reg.id);
+        harvestBlockedRegimentIds.add(dec.target.reg.id);
         const targetDec = decisions.get(dec.target.reg.id)!;
         const mRetreat = targetDec.tier === "RETREAT" ? 0.5 : 1.0;
         const roll = rng.range(0.25, 0.75) + rng.range(0.25, 0.75);
@@ -462,7 +468,7 @@ export function resolveCombatSquare(
     rounds,
   };
 
-  return { receipt, followUpCoords };
+  return { receipt, followUpCoords, harvestBlockedRegimentIds };
 }
 
 export function checkEliminations(state: GameState): void {

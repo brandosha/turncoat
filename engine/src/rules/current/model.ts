@@ -116,6 +116,7 @@ export interface Regiment {
   uniform: Uniform;
   inventory: Inventory;
   protocolIds: string[];
+  fixedProtocols?: Record<string, Protocol>;
 }
 
 export interface PlayerState {
@@ -520,7 +521,6 @@ const BaseOrderFields = {
 };
 
 export const RegimentOrderSchema = z.discriminatedUnion("action", [
-  z.object({ ...BaseOrderFields, action: z.literal("HARVEST") }),
   z.object({ ...BaseOrderFields, action: z.literal("MOBILIZE"), dir: z.union([DirectionSchema, z.literal("stay")]) }),
   z.object({ ...BaseOrderFields, action: z.literal("BUILD_WALL"), edge: DirectionSchema }),
   z.object({
@@ -534,7 +534,15 @@ export const RegimentOrderSchema = z.discriminatedUnion("action", [
   z.object({ ...BaseOrderFields, action: z.literal("CHANGE_UNIFORM"), coat: ColorSchema, trim: ColorSchema }),
   z.object({ ...BaseOrderFields, action: z.literal("DRAFT_PROTOCOL"), name: z.string().min(1).max(64), tiers: ProtocolTiersSchema }),
   z.object({ ...BaseOrderFields, action: z.literal("PATCH_PROTOCOL"), protocol_id: z.string().min(1), tiers: ProtocolTiersSchema }),
-  z.object({ ...BaseOrderFields, action: z.literal("ADOPT_PROTOCOL"), protocol_ids: z.array(z.string().min(1)).min(1) }),
+  z.object({
+    ...BaseOrderFields,
+    action: z.literal("ADOPT_PROTOCOL"),
+    protocol_ids: z.array(z.string().min(1)).min(1),
+    fixed_versions: z.array(z.object({
+      protocol_id: z.string().min(1),
+      version: z.number().int().positive(),
+    })).optional(),
+  }),
   z.object({
     ...BaseOrderFields,
     action: z.literal("TRANSFER"),
@@ -597,6 +605,21 @@ const CENTRAL_DEPOT_COORDS: Coord[] = [
 ];
 
 export const STARTER_PROTOCOL_ID = "proto_starter";
+export const STARTER_PROTOCOL: Readonly<Protocol> = {
+  id: STARTER_PROTOCOL_ID,
+  name: "Starter Protocol",
+  author: "system",
+  version: 2,
+  retreat: "",
+  stand_down: "uniform IS $SELF OR uniform IS $ALLY",
+  focus: "uniform IS $ENEMY",
+  attack: "uniform IS NOT $SELF",
+};
+
+export function getLibraryProtocol(state: GameState, id: string): Protocol | undefined {
+  if (!Object.hasOwn(state.protocols, id)) return undefined;
+  return id === STARTER_PROTOCOL_ID ? STARTER_PROTOCOL : state.protocols[id];
+}
 
 export function createInitialState(seed: number, rawRoster: unknown): GameState {
   const roster = RosterSchema.parse(rawRoster);
@@ -670,17 +693,6 @@ export function createInitialState(seed: number, rawRoster: unknown): GameState 
     }
   }
 
-  const starterProtocol: Protocol = {
-    id: STARTER_PROTOCOL_ID,
-    name: "Starter Protocol",
-    author: "system",
-    version: 1,
-    retreat: "",
-    stand_down: "uniform IS $SELF",
-    focus: "",
-    attack: "uniform IS NOT $SELF",
-  };
-
   const players: Record<string, PlayerState> = {};
   const playerOrder: string[] = [];
   const regiments: Record<string, Regiment> = {};
@@ -750,7 +762,7 @@ export function createInitialState(seed: number, rawRoster: unknown): GameState 
     playerOrder,
     regiments,
     nextRegimentSeq,
-    protocols: { [STARTER_PROTOCOL_ID]: starterProtocol },
+    protocols: { [STARTER_PROTOCOL_ID]: { ...STARTER_PROTOCOL } },
     nextProtocolSeq: 1,
     pendingTelegraphs: [],
     pendingDispatches: [],

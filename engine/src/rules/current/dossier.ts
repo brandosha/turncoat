@@ -19,6 +19,7 @@ import {
   coarseSupplyTier,
   coordKey,
   formatUniform,
+  getLibraryProtocol,
   getTile,
   inBounds,
   isVisionBlocked,
@@ -49,6 +50,7 @@ export interface OwnRegimentView {
   inventory_capacity: number;
   grain_turns_remaining: number;
   protocol_ids: string[];
+  fixed_protocols?: Protocol[];
 }
 
 export interface PlayerSnapshot {
@@ -195,6 +197,7 @@ export function buildPlayerSnapshot(
       inventory_capacity: maxInventory(reg.soldiers),
       grain_turns_remaining: dailyGrain > 0 ? Math.floor(reg.inventory.grain / dailyGrain) : 0,
       protocol_ids: [...reg.protocolIds],
+      ...(reg.fixedProtocols ? { fixed_protocols: Object.values(reg.fixedProtocols).map(p => ({ ...p })) } : {}),
     };
   });
 
@@ -244,7 +247,7 @@ export function buildPlayerSnapshot(
   });
 
   const protocols: Protocol[] = player.knownProtocolIds
-    .map(id => state.protocols[id])
+    .map(id => getLibraryProtocol(state, id))
     .filter((p): p is Protocol => p !== undefined)
     .map(p => ({ ...p }));
 
@@ -308,7 +311,8 @@ export function buildTurnPrompt(state: GameState, playerId: string, snapshot: Pl
     "Grid orientation: `(0,0)` is Northwest (top-left). `N = (x, y-1)`, `S = (x, y+1)`, `E = (x+1, y)`, `W = (x-1, y)`.",
     "",
     "## Action Quick Reference (1 action per regiment; optional `ration`: 1..3, `accept_from`: [\"Coat/Trim\"])",
-    "- `HARVEST` | `RECOVER`",
+    "Harvesting is automatic at half yield from each regiment's starting square, after transfers and combat. Attacking, being targeted, or attempting retreat cancels that regiment's harvest. Use only existing stock for transfers.",
+    "- `RECOVER`",
     "- `MOBILIZE`: `{ dir: \"N\"|\"S\"|\"E\"|\"W\"|\"stay\" }`",
     "- `BUILD_WALL`: `{ edge: \"N\"|\"S\"|\"E\"|\"W\" }` (directional rampart on your tile's edge; one-way vision, Trim-keyed gate)",
     "- `BREACH_WALL`: `{ edge: \"N\"|\"S\"|\"E\"|\"W\", side?: \"facing\"|\"own\" }` (defaults to opposing wall facing you)",
@@ -318,7 +322,8 @@ export function buildTurnPrompt(state: GameState, playerId: string, snapshot: Pl
     "- `TRANSFER`: `{ target_regiment_id | target_uniform, soldiers?, resources? }`",
     "- `DRAFT_PROTOCOL`: `{ name, tiers: { retreat?, stand_down?, focus?, attack? } }` (80 Gold + 40 Wool)",
     "- `PATCH_PROTOCOL`: `{ protocol_id, tiers: { ... } }` (40 Gold + 20 Wool, author-only)",
-    "- `ADOPT_PROTOCOL`: `{ protocol_ids: [...] }`",
+    "- `ADOPT_PROTOCOL`: `{ protocol_ids: [...], fixed_versions?: [{ protocol_id, version }] }`. Listed versions lock the clauses you saw at the start of the turn (or keep an existing fixed copy). Other entries follow live patches. Uniform parameters stay live for all entries.",
+    "Starter v2 stands down to $SELF or $ALLY, focuses on $ENEMY, and otherwise attacks non-$SELF uniforms.",
     "",
     "## Your Character Persona",
     player.profile,

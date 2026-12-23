@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { resolveCombatSquare } from "../src/rules/current/combat.js";
+import { isMutualStandDown, resolveCombatSquare } from "../src/rules/current/combat.js";
 import {
   type CommanderConfig,
   Rng,
@@ -18,6 +18,30 @@ export const TEST_ROSTER: CommanderConfig[] = [
 ];
 
 describe("Combat resolver", () => {
+  it("uses Starter ally stand-down before focusing on the designated enemy", () => {
+    const state = createInitialState(101, TEST_ROSTER);
+    const clara = state.regiments.clara_reg_1!;
+    const vance = state.regiments.vance_reg_1!;
+    const orla = state.regiments.orla_reg_1!;
+    const bram = state.regiments.bram_reg_1!;
+    const rng = Rng.fromSeed(1);
+    for (const reg of [clara, vance, orla, bram]) {
+      reg.x = 2;
+      reg.y = 2;
+    }
+    state.players.clara!.params.$ALLY = { ...vance.uniform };
+    state.players.vance!.params.$ALLY = { ...clara.uniform };
+    state.players.clara!.params.$ENEMY = { ...vance.uniform };
+    assert.ok(isMutualStandDown(state, clara, vance, rng));
+
+    state.players.clara!.params.$ENEMY = { ...orla.uniform };
+    bram.soldiers = 15;
+    const result = resolveCombatSquare(state, { x: 2, y: 2 }, false, rng, new Map(), new Map());
+    const action = result?.receipt.rounds[0]?.actions.find(entry => entry.uniform === "Crimson/Crimson");
+    assert.equal(action?.tier, "FOCUS");
+    assert.equal(action?.targetUniform, "Olive/Olive");
+  });
+
   it("resolves lethal K=0.30 combat and credits non-self kills + loot", () => {
     const state = createInitialState(101, TEST_ROSTER);
     const claraReg = state.regiments["clara_reg_1"]!;
@@ -69,6 +93,7 @@ describe("Combat resolver", () => {
     // No strength drain on mutual ceasefire
     assert.equal(claraReg.strength, 10);
     assert.equal(vanceReg.strength, 10);
+    assert.equal(res.harvestBlockedRegimentIds.size, 0);
   });
 
   it("handles pinned retreat failure when walled in and prevents retreat ping-pong via visited_retreat_squares", () => {
@@ -97,6 +122,7 @@ describe("Combat resolver", () => {
     const res = resolveCombatSquare(state, { x: 0, y: 0 }, false, Rng.fromSeed(5), new Map(), new Map());
     assert.ok(res);
     assert.equal(res.receipt.rounds[0]!.actions.find(a => a.uniform === "Crimson/Crimson")?.tier, "PINNED_RETREAT");
+    assert.ok(res.harvestBlockedRegimentIds.has(claraReg.id));
     // Pinned Clara deals 0 damage -> Vance still has 10 soldiers
     assert.equal(vanceReg.soldiers, 10);
   });

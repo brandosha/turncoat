@@ -16,6 +16,7 @@ import {
   RECRUIT_MAX_PER_TURN,
   RESOURCE_TYPES,
   SPLIT_GOLD_COST,
+  STARTER_PROTOCOL,
   STARVATION_DESERTION_RATE,
   TERRAIN_TO_RESOURCE,
   UNIFORM_WOOL_PER_COMPONENT,
@@ -40,6 +41,7 @@ import {
   coordKey,
   emptyInventory,
   formatUniform,
+  getLibraryProtocol,
   getTile,
   isMoveBlocked,
   oppositeDir,
@@ -89,6 +91,7 @@ export function resolveTurn(
   submissions: Record<string, TurnSubmission | null>,
 ): TurnResolutionResult {
   const state: GameState = structuredClone(prevState);
+  state.protocols[STARTER_PROTOCOL.id] = { ...STARTER_PROTOCOL };
   const rng = new Rng(state.rng);
   const events: TurnEvent[] = [];
   const day = state.day;
@@ -473,6 +476,7 @@ export function resolveTurn(
 
   // --- Phase 4: COMBAT & Phase 4b Follow-Up Combats ---
   const combatReceipts: CombatReceipt[] = [];
+  const harvestBlockedRegimentIds = new Set<string>();
   const visitedRetreats = new Map<string, Set<string>>();
 
   const parseSortedCoords = (keys: Iterable<string>): Coord[] => {
@@ -490,6 +494,7 @@ export function resolveTurn(
     const res = resolveCombatSquare(state, coord, false, rng, originSquares, visitedRetreats);
     if (res) {
       combatReceipts.push(res.receipt);
+      for (const id of res.harvestBlockedRegimentIds) harvestBlockedRegimentIds.add(id);
       emit("phase4", "combat", { coord, isFollowUp: false, rounds: res.receipt.rounds.length });
       for (const fc of res.followUpCoords) {
         followUpKeys.add(coordKey(fc.x, fc.y));
@@ -507,6 +512,7 @@ export function resolveTurn(
       const res = resolveCombatSquare(state, coord, true, rng, originSquares, visitedRetreats);
       if (res) {
         combatReceipts.push(res.receipt);
+        for (const id of res.harvestBlockedRegimentIds) harvestBlockedRegimentIds.add(id);
         emit("phase4b", "combat_followup", { coord, isFollowUp: true, rounds: res.receipt.rounds.length });
         for (const fc of res.followUpCoords) {
           followUpKeys.add(coordKey(fc.x, fc.y));
@@ -556,29 +562,27 @@ export function resolveTurn(
   }
 
   // --- Phase 5: ECONOMY & PROTOCOLS ---
-  // 5a. HARVEST (grouped per tile for proportional supply sharing)
-  const harvestersByTile = new Map<string, Regiment[]>();
-  for (const [regId, order] of ordersByRegiment) {
-    if (order.action !== "HARVEST") continue;
+  // 5a. Passive harvest from start-of-turn squares, after transfers and combat.
+  const harvestersByTile = new Map<string, { coord: Coord; regiments: Regiment[] }>();
+  for (const [regId, start] of Object.entries(prevState.regiments)) {
     const reg = state.regiments[regId];
-    if (!reg || reg.soldiers <= 0) continue;
-    const key = coordKey(reg.x, reg.y);
-    const list = harvestersByTile.get(key) ?? [];
-    list.push(reg);
-    harvestersByTile.set(key, list);
+    if (!reg || reg.soldiers <= 0 || harvestBlockedRegimentIds.has(regId)) continue;
+    const key = coordKey(start.x, start.y);
+    const group = harvestersByTile.get(key) ?? { coord: { x: start.x, y: start.y }, regiments: [] };
+    group.regiments.push(reg);
+    harvestersByTile.set(key, group);
   }
 
-  for (const [, regs] of harvestersByTile) {
-    const first = regs[0]!;
-    const tile = getTile(state, first.x, first.y);
+  for (const { coord, regiments } of harvestersByTile.values()) {
+    const tile = getTile(state, coord.x, coord.y);
     if (tile.supply <= 0) continue;
     const resource = TERRAIN_TO_RESOURCE[tile.terrain];
 
-    const rawGains = regs.map(reg => ({
+    const rawGains = regiments.map(reg => ({
       reg,
       gain: Math.min(
         tile.supply,
-        Math.floor(reg.soldiers * BASE_HARVEST_YIELD * strMult(reg.strength) * (tile.supply / tile.maxSupply)),
+        Math.floor(reg.soldiers * BASE_HARVEST_YIELD * 0.5 * strMult(reg.strength) * (tile.supply / tile.maxSupply)),
       ),
     }));
     const totalRaw = rawGains.reduce((s, g) => s + g.gain, 0);
@@ -671,6 +675,7 @@ export function resolveTurn(
             uniform: { ...reg.uniform },
             inventory: newInv,
             protocolIds: [...reg.protocolIds],
+            ...(reg.fixedProtocols ? { fixedProtocols: { ...reg.fixedProtocols } } : {}),
           };
           emit("phase5", "split", { parentId: reg.id, childId: newId, soldiers: order.soldiers });
         }
@@ -726,18 +731,36 @@ export function resolveTurn(
 
       case "ADOPT_PROTOCOL": {
         const deduped = [...new Set(order.protocol_ids)];
-        if (!deduped.every(id => player.knownProtocolIds.includes(id) && state.protocols[id] !== undefined)) {
+        if (!deduped.every(id => player.knownProtocolIds.includes(id) && getLibraryProtocol(state, id))) {
           break;
         }
-        const protos = deduped.map(id => state.protocols[id]!);
+        const fixedProtocols: Record<string, Protocol> = {};
         try {
+          for (const { protocol_id: id, version } of order.fixed_versions ?? []) {
+            if (!deduped.includes(id) || Object.hasOwn(fixedProtocols, id)) {
+              throw new Error(`Fixed versions must identify distinct protocols in the loadout: ${id}`);
+            }
+            const pinned = reg.fixedProtocols?.[id];
+            const available = pinned?.version === version ? pinned : getLibraryProtocol(prevState, id);
+            if (!prevState.players[player.id]?.knownProtocolIds.includes(id) || available?.version !== version) {
+              throw new Error(`Protocol ${id} version ${version} is not available to fix`);
+            }
+            fixedProtocols[id] = { ...available };
+          }
+          const protos = deduped.map(id => fixedProtocols[id] ?? getLibraryProtocol(state, id)!);
           validateCombinedLoadout(protos);
         } catch (err) {
           emit("phase5", "adopt_protocol_rejected", { regimentId: reg.id, error: (err as Error).message });
           break;
         }
         reg.protocolIds = deduped;
-        emit("phase5", "adopt_protocol", { regimentId: reg.id, protocolIds: deduped });
+        if (Object.keys(fixedProtocols).length) reg.fixedProtocols = fixedProtocols;
+        else delete reg.fixedProtocols;
+        emit("phase5", "adopt_protocol", {
+          regimentId: reg.id,
+          protocolIds: deduped,
+          ...(order.fixed_versions?.length ? { fixedVersions: order.fixed_versions } : {}),
+        });
         break;
       }
 

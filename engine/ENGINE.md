@@ -20,7 +20,7 @@ Seeded RNG is used for:
 * **Movement & Retreat Tracking:**
   * `originSquare`: Recorded per regiment during Phase 2a `MOBILIZE(dir)` for Retreat Destination Priority #1.
   * `visited_retreat_squares`: A per-turn set tracked per regiment during Phase 4 `COMBAT`. Whenever a regiment successfully retreats from a square, that square is added to `visited_retreat_squares` so the regiment cannot ping-pong infinitely across follow-up combats. Cleared at the end of each turn.
-* **Live Protocol References:** Each regiment stores `protocol_ids[]` referencing entries in the global `protocols` registry rather than snapshotted ASTs or substituted literals. Both player `params` and author `PATCH_PROTOCOL` edits are resolved dynamically during Phase 3 `TRANSFERS` mutual `STAND_DOWN` checks and Phase 4 `COMBAT`.
+* **Protocol Loadouts:** Each regiment stores protocol IDs and copies of any versions fixed at adoption. Live entries read the global registry. All entries resolve player `params` dynamically during Phase 3 `TRANSFERS` and Phase 4 `COMBAT`.
 
 ## 3. Resolution Ordering & Snapshots
 
@@ -28,7 +28,7 @@ Seeded RNG is used for:
 * **Phase 4 Primary vs. Follow-Up Combat:**
   1. Resolve all primary triggered squares in deterministic coordinate order from `(0,0)` to `(5,5)`.
   2. Any retreat landing on an occupied square enqueues that destination square into a **Phase 4b** follow-up combat queue, resolved in FIFO / deterministic coordinate order until no follow-up checks remain.
-* **Auto-Clamp Overflow:** To avoid brittle exact-arithmetic rejections, any incoming resource gain (`HARVEST`, `RECRUIT`, `SPLIT`, `TRANSFER`, or loot) that exceeds $\text{soldiers} \times 50$ automatically drops **only the incoming excess** proportionally across the incoming resource types, preserving existing stockpiles.
+* **Auto-Clamp Overflow:** To avoid brittle exact-arithmetic rejections, any incoming resource gain (passive harvest, `RECRUIT`, `SPLIT`, `TRANSFER`, or loot) that exceeds $\text{soldiers} \times 50$ automatically drops **only the incoming excess** proportionally across the incoming resource types, preserving existing stockpiles.
 
 ## 4. Protocol Expression Parser
 
@@ -47,7 +47,7 @@ Seeded RNG is used for:
 At the end of Phase 7, the engine emits a per-player state payload containing:
 * **Global Board State:** Terrain types, wall `HP` + `active` status, and coarse `supply` tier (`Full` / `High` / `Med` / `Low` / `Empty`) for all 36 squares.
 * **Fog-of-War Vision:** For every square within Manhattan distance 2 of an own regiment (distance 1 unblocked, straight distance 2 unblocked, and diagonal distance 2 **only if both 2-step orthogonal paths are unblocked**): exact numeric `supply` and non-own uniform aggregates formatted as:
-  `"(2,3): { 'Crimson/Khaki': { soldiers: 18, last_actions: ['HARVEST', 'RECRUIT'] }, 'Navy/Charcoal': { soldiers: 7, last_actions: ['BREACH_WALL'] } }"`
+  `"(2,3): { 'Crimson/Khaki': { soldiers: 18, last_actions: ['RECOVER', 'RECRUIT'] }, 'Navy/Charcoal': { soldiers: 7, last_actions: ['BREACH_WALL'] } }"`
 * **Own Regiment Telemetry:** Full state for each own regiment plus a precomputed **`grain_turns_remaining`** helper field (based on current `soldiers * ration`) to reduce arithmetic mistakes.
 * **Public Leaderboard:** `Campaign Score` (`kills + 10 * capitalsCaptured`), `kills`, `capitalsCaptured`, live projected `rank`, and `advancing` status by commander name (only `#1` projected to advance while 3+ players are alive; Top 2 when $\le 2$ survive—never revealing uniforms or exact enemy soldier/resource counts).
 * **Combat Receipts:** Participating uniforms, triggered protocol tiers, per-round tactical rolls, per-regiment kill counts, casualties, retreats, strength drains, and loot payouts.

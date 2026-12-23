@@ -26,101 +26,106 @@ const partialUniformJsonSchema = {
   additionalProperties: false,
 };
 
-const submissionJsonSchema = JSON.stringify({
-  type: "object",
-  required: ["private_thought", "orders"],
-  properties: {
-    private_thought: { type: "string", minLength: 1 },
-    params: {
-      type: "object",
-      properties: {
-        $SELF: partialUniformJsonSchema,
-        $ALLY: partialUniformJsonSchema,
-        $ENEMY: partialUniformJsonSchema,
-        $DECOY: partialUniformJsonSchema,
-      },
-      additionalProperties: false,
-    },
-    dispatch: { type: ["string", "null"] },
-    telegraphs: {
-      type: "array",
-      maxItems: 3,
-      items: {
+function agySubmissionJsonSchema(schema: PlayerTurn["submissionSchema"]): string {
+  const orders = schema.shape.orders.element.options;
+  const supportsFixedVersions = orders.some(order => "fixed_versions" in order.shape);
+  return JSON.stringify({
+    type: "object",
+    required: ["private_thought", "orders"],
+    properties: {
+      private_thought: { type: "string", minLength: 1 },
+      params: {
         type: "object",
-        required: ["to", "message"],
         properties: {
-          to: { type: "string" },
-          message: { type: "string" },
-          attach_protocol_id: { type: ["string", "null"] },
+          $SELF: partialUniformJsonSchema,
+          $ALLY: partialUniformJsonSchema,
+          $ENEMY: partialUniformJsonSchema,
+          $DECOY: partialUniformJsonSchema,
         },
         additionalProperties: false,
       },
-    },
-    orders: {
-      type: "array",
-      items: {
-        type: "object",
-        required: ["regiment_id", "action"],
-        properties: {
-          regiment_id: { type: "string" },
-          ration: { type: "integer", enum: [1, 2, 3] },
-          accept_from: { type: "array", items: { type: "string" } },
-          action: {
-            type: "string",
-            enum: [
-              "HARVEST",
-              "MOBILIZE",
-              "BUILD_WALL",
-              "BREACH_WALL",
-              "RECOVER",
-              "RECRUIT",
-              "CHANGE_UNIFORM",
-              "DRAFT_PROTOCOL",
-              "PATCH_PROTOCOL",
-              "ADOPT_PROTOCOL",
-              "TRANSFER",
-              "SPLIT",
-            ],
+      dispatch: { type: ["string", "null"] },
+      telegraphs: {
+        type: "array",
+        maxItems: 3,
+        items: {
+          type: "object",
+          required: ["to", "message"],
+          properties: {
+            to: { type: "string" },
+            message: { type: "string" },
+            attach_protocol_id: { type: ["string", "null"] },
           },
-          dir: { type: "string", enum: [...DIRECTIONS, "stay"] },
-          edge: { type: "string", enum: [...DIRECTIONS] },
-          side: { type: "string", enum: ["facing", "own"] },
-          count: { type: "integer", minimum: 1, maximum: 10 },
-          coat: { type: "string", enum: [...COLORS] },
-          trim: { type: "string", enum: [...COLORS] },
-          name: { type: "string" },
-          protocol_id: { type: "string" },
-          protocol_ids: { type: "array", items: { type: "string" } },
-          tiers: {
-            type: "object",
-            properties: {
-              retreat: { type: ["string", "null"] },
-              stand_down: { type: ["string", "null"] },
-              focus: { type: ["string", "null"] },
-              attack: { type: ["string", "null"] },
-            },
-            additionalProperties: false,
-          },
-          target_regiment_id: { type: "string" },
-          target_uniform: { type: "string" },
-          soldiers: { type: "integer", minimum: 0 },
-          resources: {
-            type: "object",
-            properties: {
-              stone: { type: "integer", minimum: 0 },
-              gold: { type: "integer", minimum: 0 },
-              grain: { type: "integer", minimum: 0 },
-              wool: { type: "integer", minimum: 0 },
-            },
-            additionalProperties: false,
-          },
+          additionalProperties: false,
         },
-        additionalProperties: false,
+      },
+      orders: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["regiment_id", "action"],
+          properties: {
+            regiment_id: { type: "string" },
+            ration: { type: "integer", enum: [1, 2, 3] },
+            accept_from: { type: "array", items: { type: "string" } },
+            action: {
+              type: "string",
+              enum: orders.map(order => order.shape.action.value),
+            },
+            dir: { type: "string", enum: [...DIRECTIONS, "stay"] },
+            edge: { type: "string", enum: [...DIRECTIONS] },
+            side: { type: "string", enum: ["facing", "own"] },
+            count: { type: "integer", minimum: 1, maximum: 10 },
+            coat: { type: "string", enum: [...COLORS] },
+            trim: { type: "string", enum: [...COLORS] },
+            name: { type: "string" },
+            protocol_id: { type: "string" },
+            protocol_ids: { type: "array", items: { type: "string" } },
+            ...(supportsFixedVersions ? {
+              fixed_versions: {
+                type: "array",
+                items: {
+                  type: "object",
+                  required: ["protocol_id", "version"],
+                  properties: {
+                    protocol_id: { type: "string" },
+                    version: { type: "integer", minimum: 1 },
+                  },
+                  additionalProperties: false,
+                },
+              },
+            } : {}),
+            tiers: {
+              type: "object",
+              properties: {
+                retreat: { type: ["string", "null"] },
+                stand_down: { type: ["string", "null"] },
+                focus: { type: ["string", "null"] },
+                attack: { type: ["string", "null"] },
+              },
+              additionalProperties: false,
+            },
+            target_regiment_id: { type: "string" },
+            target_uniform: { type: "string" },
+            soldiers: { type: "integer", minimum: 0 },
+            resources: {
+              type: "object",
+              properties: {
+                stone: { type: "integer", minimum: 0 },
+                gold: { type: "integer", minimum: 0 },
+                grain: { type: "integer", minimum: 0 },
+                wool: { type: "integer", minimum: 0 },
+              },
+              additionalProperties: false,
+            },
+          },
+          additionalProperties: false,
+        },
       },
     },
-  },
-  additionalProperties: false,
-});
+    additionalProperties: false,
+  });
+}
 
 type AgyStepUpdate = {
   conversation_id?: string;
@@ -203,7 +208,7 @@ function extractJsonPayload(raw: string): string {
   return trimmed;
 }
 
-async function runAgyTurn({ cwd, prompt, mcp }: PlayerTurn, model: string, options: CollectOptions) {
+async function runAgyTurn({ cwd, prompt, mcp, submissionSchema }: PlayerTurn, model: string, options: CollectOptions) {
   const agentsDir = join(cwd, ".agents");
   mkdirSync(agentsDir, { mode: 0o700 });
   writeFileSync(
@@ -216,6 +221,7 @@ async function runAgyTurn({ cwd, prompt, mcp }: PlayerTurn, model: string, optio
   const bin = process.env.TURNCOAT_AGY_BIN || "agy";
   // agy --json-schema currently trips a backend error on claude-* models; for those,
   // pass the schema in the prompt and extract the JSON object from the final response.
+  const submissionJsonSchema = agySubmissionJsonSchema(submissionSchema);
   const useJsonSchemaFlag = !model.toLowerCase().startsWith("claude-");
   const effectivePrompt = useJsonSchemaFlag
     ? prompt

@@ -4,7 +4,6 @@ import type {
   CommanderConfig,
   GameState,
   PlayerRanking,
-  TurnSubmission,
 } from "./rules/current/model.js";
 import type { PlayerSnapshot } from "./rules/current/dossier.js";
 
@@ -363,7 +362,7 @@ export class Store {
     }
 
     const ruleset = getRuleset(run.active_ruleset);
-    const submissions: Record<string, TurnSubmission | null> = {};
+    const submissions: Record<string, ReturnType<typeof ruleset.TurnSubmissionSchema.parse> | null> = {};
     for (const id of alivePlayers) {
       const row = byPlayer.get(id);
       if (row && row.valid === 1 && row.raw_json) {

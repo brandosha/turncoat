@@ -13,6 +13,25 @@ const ROSTER: CommanderConfig[] = [
 ];
 
 describe("SQLite Store & deterministic verify-replay", () => {
+  it("replays the transition from manual harvesting to automatic harvesting and Starter v2", () => {
+    const store = new Store(":memory:");
+    try {
+      store.init("upgrade", 42, ROSTER, "r_5bbc707dc89fff5c");
+      const starting = store.snapshot("upgrade", "clara");
+      assert.equal(starting.protocols[0]?.version, 1);
+      assert.equal(store.submit("upgrade", 1, "clara", JSON.stringify({
+        private_thought: "Mine gold.",
+        orders: [{ regiment_id: "clara_reg_1", action: "HARVEST" }],
+      }), "manual").valid, true);
+      store.advance("upgrade", true);
+      assert.equal(store.snapshot("upgrade", "clara").protocols[0]?.version, 2);
+      store.advance("upgrade", true);
+      assert.equal(store.verifyReplay("upgrade").matched, true);
+    } finally {
+      store.close();
+    }
+  });
+
   it("initializes, exposes Day 1 initial_log, advances multiple days, and passes verify-replay", () => {
     const store = new Store(":memory:");
     try {
@@ -32,7 +51,7 @@ describe("SQLite Store & deterministic verify-replay", () => {
           c.id,
           JSON.stringify({
             private_thought: `${c.name} harvests gold on Day 1.`,
-            orders: [{ regiment_id: `${c.id}_reg_1`, action: "HARVEST" }],
+            orders: [],
           }),
         );
         assert.equal(receipt.valid, true);
@@ -93,7 +112,7 @@ describe("SQLite Store & deterministic verify-replay", () => {
           private_thought: "Secret plan for Vance.",
           dispatch: "Public warning from Clara.",
           telegraphs: [{ to: "vance", message: "Ally with me against Orla." }],
-          orders: [{ regiment_id: "clara_reg_1", action: "HARVEST" }],
+          orders: [],
         }),
       );
       store.submit(
@@ -103,7 +122,7 @@ describe("SQLite Store & deterministic verify-replay", () => {
         JSON.stringify({
           private_thought: "Messaging Orla behind Clara's back.",
           telegraphs: [{ to: "orla", message: "Clara is targeting you." }],
-          orders: [{ regiment_id: "vance_reg_1", action: "HARVEST" }],
+          orders: [],
         }),
       );
       store.advance("camp-hist", true);
