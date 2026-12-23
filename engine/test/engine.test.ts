@@ -189,13 +189,19 @@ describe("8-phase concurrent turn engine", () => {
     // Ensure snapshot JSON does not expose enemy regiment_id
     assert.equal(JSON.stringify(snap).includes("vance_reg_1"), false);
 
-    // Active wall between (2,2) and (2,3) should block straight-south (2,4) AND diagonal (3,3) (strict corner shadow)
-    state.walls["2,2|2,3"] = { hp: 30, active: true };
+    // Active directional wall on (2,3):N facing (2,2) blocks Clara's incoming vision into (2,3), straight-south (2,4), AND diagonal (3,3) (strict corner shadow)
+    state.walls["2,3:N"] = { hp: 30, active: true, trimKey: "Navy" };
     const walledSnap = buildPlayerSnapshot(state, "clara");
+    assert.equal(walledSnap.visibleSquares.find(s => s.x === 2 && s.y === 3), undefined);
     assert.equal(walledSnap.visibleSquares.find(s => s.x === 2 && s.y === 4), undefined);
     assert.equal(walledSnap.visibleSquares.find(s => s.x === 3 && s.y === 3), undefined);
-    // Unwalled diagonal (3,1) is still visible (both (2,2)->(3,2)->(3,1) and (2,2)->(2,1)->(3,1) open)
+    // Unwalled diagonal (3,1) is still visible
     assert.ok(walledSnap.visibleSquares.find(s => s.x === 3 && s.y === 1));
+
+    // One-way check: a regiment on (2,3) can still see OUT North into (2,2) over its own rampart
+    vance.x = 2; vance.y = 3;
+    const outSnap = buildPlayerSnapshot(state, "vance");
+    assert.ok(outSnap.visibleSquares.find(s => s.x === 2 && s.y === 2));
   });
 
   it("restricts RECRUIT to Capital squares and awards one-time +10 score on undefended Capital capture", () => {
@@ -239,9 +245,9 @@ describe("8-phase concurrent turn engine", () => {
     assert.equal(t3.nextState.players["vance"]!.capitalsCaptured, 1);
   });
 
-  it("advances only Rank #1 when 3+ players survive to Day 25 (Endgame Shot Clock)", () => {
+  it("advances only Rank #1 when 3+ players survive to Day 30 (Endgame Shot Clock)", () => {
     const state = createInitialState(42, TEST_ROSTER);
-    state.day = 25;
+    state.day = 30;
     for (const id of ["bram", "ines", "dax"]) {
       delete state.regiments[`${id}_reg_1`];
       state.players[id]!.alive = false;
@@ -265,5 +271,75 @@ describe("8-phase concurrent turn engine", () => {
     assert.equal(nextState.finalRankings![1]!.advances, false);
     assert.equal(nextState.finalRankings![2]!.playerId, "orla");
     assert.equal(nextState.finalRankings![2]!.advances, false);
+  });
+
+  it("allows free SPLIT up to 4 regiments and initializes boosted Field Grain", () => {
+    let state = createInitialState(42, TEST_ROSTER);
+    const stdField = state.board.find(t => t.terrain === "Field" && !t.isCentralDepot)!;
+    const depotField = state.board.find(t => t.terrain === "Field" && t.isCentralDepot)!;
+    assert.equal(stdField.supply, 450);
+    assert.equal(depotField.supply, 1000);
+
+    state.regiments["clara_reg_1"]!.inventory.gold = 0;
+    for (let i = 0; i < 3; i++) {
+      const r = resolveTurn(state, {
+        clara: { private_thought: "split", orders: [{ regiment_id: "clara_reg_1", action: "SPLIT", soldiers: 2 }] },
+      });
+      state = r.nextState;
+    }
+    const claraRegs = Object.values(state.regiments).filter(r => r.owner === "clara");
+    assert.equal(claraRegs.length, 4);
+    assert.equal(state.regiments["clara_reg_1"]!.inventory.gold, 0);
+
+    // 5th split should be blocked by 4-regiment cap
+    const r4 = resolveTurn(state, {
+      clara: { private_thought: "split 5th", orders: [{ regiment_id: "clara_reg_1", action: "SPLIT", soldiers: 1 }] },
+    });
+    assert.equal(Object.values(r4.nextState.regiments).filter(r => r.owner === "clara").length, 4);
+  });
+
+  it("supports directional Trim-keyed walls, opposite-side dual walls, and BREACH_WALL side targeting", () => {
+    const state = createInitialState(42, TEST_ROSTER);
+    const orla = state.regiments["orla_reg_1"]!;
+    const vance = state.regiments["vance_reg_1"]!;
+    const ines = state.regiments["ines_reg_1"]!;
+    orla.x = 2; orla.y = 3; orla.inventory.stone = 100;
+    vance.x = 2; vance.y = 2; vance.soldiers = 15; vance.inventory.stone = 60;
+    ines.x = 2; ines.y = 2; ines.uniform = { coat: "Ivory", trim: "Olive" }; // matching Orla's Trim!
+
+    // Both Orla (N) and Vance (S) build opposing walls on the same shared edge
+    const t1 = resolveTurn(state, {
+      orla: { private_thought: "build N", orders: [{ regiment_id: "orla_reg_1", action: "BUILD_WALL", edge: "N" }] },
+      vance: { private_thought: "build S", orders: [{ regiment_id: "vance_reg_1", action: "BUILD_WALL", edge: "S" }] },
+    });
+    assert.equal(t1.nextState.walls["2,3:N"]?.active, true);
+    assert.equal(t1.nextState.walls["2,3:N"]?.trimKey, "Olive");
+    assert.equal(t1.nextState.walls["2,2:S"]?.active, true);
+    assert.equal(t1.nextState.walls["2,2:S"]?.trimKey, "Navy");
+
+    // Vance (Navy trim) is blocked entering (2,3), while Ines (Olive trim) passes right through Orla's gate!
+    // Give Ines peaceful protocol so she doesn't fight Orla
+    t1.nextState.protocols["p_peace"] = { id: "p_peace", name: "Peace", author: "ines", version: 1, retreat: "", stand_down: "TRUE", focus: "", attack: "" };
+    t1.nextState.regiments["ines_reg_1"]!.protocolIds = ["p_peace"];
+    t1.nextState.regiments["orla_reg_1"]!.protocolIds = ["p_peace"];
+    const t2 = resolveTurn(t1.nextState, {
+      vance: { private_thought: "try S", orders: [{ regiment_id: "vance_reg_1", action: "MOBILIZE", dir: "S" }] },
+      ines: { private_thought: "sneak S", orders: [{ regiment_id: "ines_reg_1", action: "MOBILIZE", dir: "S" }] },
+    });
+    assert.equal(t2.nextState.regiments["vance_reg_1"]!.y, 2);
+    assert.ok(t2.events.some(e => e.type === "mobilize_blocked" && e.data["regimentId"] === "vance_reg_1"));
+    assert.equal(t2.nextState.regiments["ines_reg_1"]!.y, 3);
+
+    // BREACH_WALL default ("facing") from Vance hits Orla's 2,3:N; side: "own" hits Vance's 2,2:S
+    const t3 = resolveTurn(t2.nextState, {
+      vance: { private_thought: "breach facing", orders: [{ regiment_id: "vance_reg_1", action: "BREACH_WALL", edge: "S" }] },
+    });
+    assert.equal(t3.nextState.walls["2,3:N"], undefined);
+    assert.equal(t3.nextState.walls["2,2:S"]?.active, true);
+
+    const t4 = resolveTurn(t3.nextState, {
+      vance: { private_thought: "demolish own", orders: [{ regiment_id: "vance_reg_1", action: "BREACH_WALL", edge: "S", side: "own" }] },
+    });
+    assert.equal(t4.nextState.walls["2,2:S"], undefined);
   });
 });

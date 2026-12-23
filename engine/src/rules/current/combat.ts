@@ -15,7 +15,7 @@ import {
   coordKey,
   emptyInventory,
   formatUniform,
-  isWallActive,
+  isMoveBlocked,
   stepCoord,
   strMult,
 } from "./model.js";
@@ -81,7 +81,7 @@ function chooseRetreatDestination(
   for (const dir of DIRECTIONS) {
     const adj = stepCoord(reg.x, reg.y, dir);
     if (!adj) continue;
-    if (isWallActive(state, here, adj)) continue;
+    if (isMoveBlocked(state, here, adj, reg.uniform.trim)) continue;
     if (visitedRetreats.has(coordKey(adj.x, adj.y))) continue;
     passableUnvisited.push(adj);
   }

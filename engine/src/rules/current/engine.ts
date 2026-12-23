@@ -38,17 +38,18 @@ import {
   addInventoryClamped,
   cloneInventory,
   coordKey,
-  edgeKey,
   emptyInventory,
   formatUniform,
   getTile,
-  isWallActive,
+  isMoveBlocked,
+  oppositeDir,
   parseUniformLiteral,
   stepCoord,
   strMult,
   totalInventory,
   uniformDiffCount,
   uniformsEqual,
+  wallKey,
   weightedAverageStrength,
 } from "./model.js";
 import { validateCombinedLoadout, validateSingleProtocolTiers } from "./protocol.js";
@@ -228,7 +229,7 @@ export function resolveTurn(
     }
     const dest = stepCoord(reg.x, reg.y, order.dir);
     if (!dest) continue;
-    if (isWallActive(state, { x: reg.x, y: reg.y }, dest)) {
+    if (isMoveBlocked(state, { x: reg.x, y: reg.y }, dest, reg.uniform.trim)) {
       emit("phase2a", "mobilize_blocked", { regimentId: reg.id, dir: order.dir, reason: "active_wall" });
       continue;
     }
@@ -272,15 +273,18 @@ export function resolveTurn(
     emit("phase2a", "mobilize", { regimentId: reg.id, from: move.from, to: move.to });
   }
 
-  // 2b. BUILD_WALL
+  // 2b. BUILD_WALL (directional rampart on own tile's edge, keyed to builder's current trim when built from 0 HP)
   for (const [regId, order] of ordersByRegiment) {
     if (order.action !== "BUILD_WALL") continue;
     const reg = state.regiments[regId];
     if (!reg) continue;
     const adj = stepCoord(reg.x, reg.y, order.edge);
     if (!adj) continue;
-    const ek = edgeKey({ x: reg.x, y: reg.y }, adj);
-    const wall = state.walls[ek] ?? { hp: 0, active: false };
+    const wk = wallKey({ x: reg.x, y: reg.y }, order.edge);
+    const existing = state.walls[wk];
+    const wall = existing && existing.hp > 0
+      ? existing
+      : { hp: 0, active: false, trimKey: reg.uniform.trim };
     const mass = Math.max(1, Math.floor(reg.soldiers * WALL_MASS_MULTIPLIER * strMult(reg.strength)));
     const needed = Math.max(0, WALL_MAX_HP - wall.hp);
     const affordable = Math.floor(reg.inventory.stone / WALL_STONE_PER_HP);
@@ -289,25 +293,52 @@ export function resolveTurn(
       reg.inventory.stone -= added * WALL_STONE_PER_HP;
       wall.hp += added;
       if (wall.hp >= WALL_ACTIVE_HP) wall.active = true;
-      state.walls[ek] = wall;
-      emit("phase2b", "build_wall", { regimentId: reg.id, edge: ek, addedHp: added, hp: wall.hp, active: wall.active });
+      state.walls[wk] = wall;
+      emit("phase2b", "build_wall", {
+        regimentId: reg.id,
+        wall: wk,
+        edge: order.edge,
+        addedHp: added,
+        hp: wall.hp,
+        active: wall.active,
+        trimKey: wall.trimKey,
+      });
     }
   }
 
-  // 2c. BREACH_WALL
+  // 2c. BREACH_WALL (defaults to opposing facing wall on neighbor's side, falling back to own wall; or explicit side: "own")
   for (const [regId, order] of ordersByRegiment) {
     if (order.action !== "BREACH_WALL") continue;
     const reg = state.regiments[regId];
     if (!reg) continue;
     const adj = stepCoord(reg.x, reg.y, order.edge);
     if (!adj) continue;
-    const ek = edgeKey({ x: reg.x, y: reg.y }, adj);
-    const wall = state.walls[ek];
+    const facingKey = wallKey(adj, oppositeDir(order.edge));
+    const ownKey = wallKey({ x: reg.x, y: reg.y }, order.edge);
+    let targetKey: string;
+    if (order.side === "own") {
+      targetKey = ownKey;
+    } else if (state.walls[facingKey] && state.walls[facingKey]!.hp > 0) {
+      targetKey = facingKey;
+    } else {
+      targetKey = ownKey;
+    }
+    const wall = state.walls[targetKey];
     if (!wall || wall.hp <= 0) continue;
     const dmg = Math.max(1, Math.floor(reg.soldiers * WALL_MASS_MULTIPLIER * strMult(reg.strength)));
     wall.hp = Math.max(0, wall.hp - dmg);
-    if (wall.hp === 0) wall.active = false;
-    emit("phase2c", "breach_wall", { regimentId: reg.id, edge: ek, damage: dmg, hp: wall.hp, active: wall.active });
+    if (wall.hp === 0) {
+      wall.active = false;
+      delete state.walls[targetKey];
+    }
+    emit("phase2c", "breach_wall", {
+      regimentId: reg.id,
+      wall: targetKey,
+      edge: order.edge,
+      damage: dmg,
+      hp: wall.hp,
+      active: wall.active,
+    });
   }
 
   // --- Phase 3: TRANSFERS (atomic, evaluated against pre-Phase-3 snapshots) ---

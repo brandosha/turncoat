@@ -16,8 +16,8 @@ export const PARAM_NAMES = ["$SELF", "$ALLY", "$ENEMY", "$DECOY"] as const;
 export type ParamName = (typeof PARAM_NAMES)[number];
 
 export const GRID_SIZE = 6;
-export const MAX_DAYS = 25;
-export const MAX_REGIMENTS = 3;
+export const MAX_DAYS = 30;
+export const MAX_REGIMENTS = 4;
 export const MAX_SURVIVORS_TO_ADVANCE = 2;
 export const BASE_HARVEST_YIELD = 8;
 export const INVENTORY_CAPACITY_PER_SOLDIER = 50;
@@ -27,7 +27,7 @@ export const WALL_STONE_PER_HP = 2;
 export const WALL_MASS_MULTIPLIER = 2.4;
 export const RECRUIT_GOLD_COST = 20;
 export const RECRUIT_MAX_PER_TURN = 10;
-export const SPLIT_GOLD_COST = 40;
+export const SPLIT_GOLD_COST = 0;
 export const UNIFORM_WOOL_PER_COMPONENT = 5;
 export const DRAFT_PROTOCOL_GOLD = 80;
 export const DRAFT_PROTOCOL_WOOL = 40;
@@ -102,6 +102,7 @@ export interface Tile {
 export interface Wall {
   hp: number;
   active: boolean;
+  trimKey: Color;
 }
 
 export interface Regiment {
@@ -333,20 +334,39 @@ export function stepCoord(x: number, y: number, dir: Direction): Coord | null {
   return inBounds(nx, ny) ? { x: nx, y: ny } : null;
 }
 
-export function edgeKey(a: Coord, b: Coord): string {
-  if (a.x < b.x || (a.x === b.x && a.y < b.y)) {
-    return `${a.x},${a.y}|${b.x},${b.y}`;
-  }
-  return `${b.x},${b.y}|${a.x},${a.y}`;
+export function oppositeDir(dir: Direction): Direction {
+  if (dir === "N") return "S";
+  if (dir === "S") return "N";
+  if (dir === "E") return "W";
+  return "E";
 }
 
-export function getEdgeWall(state: GameState, a: Coord, b: Coord): Wall | undefined {
-  return state.walls[edgeKey(a, b)];
+export function directionBetween(from: Coord, to: Coord): Direction {
+  if (to.x === from.x && to.y === from.y - 1) return "N";
+  if (to.x === from.x && to.y === from.y + 1) return "S";
+  if (to.x === from.x + 1 && to.y === from.y) return "E";
+  if (to.x === from.x - 1 && to.y === from.y) return "W";
+  throw new Error(`Coordinates (${from.x},${from.y}) and (${to.x},${to.y}) are not orthogonally adjacent`);
 }
 
-export function isWallActive(state: GameState, a: Coord, b: Coord): boolean {
-  const w = getEdgeWall(state, a, b);
+export function wallKey(coord: Coord, dir: Direction): string {
+  return `${coord.x},${coord.y}:${dir}`;
+}
+
+export function getFacingWall(state: GameState, from: Coord, to: Coord): Wall | undefined {
+  return state.walls[wallKey(to, directionBetween(to, from))];
+}
+
+/** Strictly one-way vision block: an active wall on `to`'s side facing `from` blocks looking from `from` into `to`. */
+export function isVisionBlocked(state: GameState, from: Coord, to: Coord): boolean {
+  const w = getFacingWall(state, from, to);
   return w !== undefined && w.active;
+}
+
+/** Directional Trim-keyed movement block: an active wall on `to`'s side facing `from` blocks entering `to` unless `moverTrim === wall.trimKey`. */
+export function isMoveBlocked(state: GameState, from: Coord, to: Coord, moverTrim: Color): boolean {
+  const w = getFacingWall(state, from, to);
+  return w !== undefined && w.active && w.trimKey !== moverTrim;
 }
 
 export function strMult(strength: number): number {
@@ -503,7 +523,12 @@ export const RegimentOrderSchema = z.discriminatedUnion("action", [
   z.object({ ...BaseOrderFields, action: z.literal("HARVEST") }),
   z.object({ ...BaseOrderFields, action: z.literal("MOBILIZE"), dir: z.union([DirectionSchema, z.literal("stay")]) }),
   z.object({ ...BaseOrderFields, action: z.literal("BUILD_WALL"), edge: DirectionSchema }),
-  z.object({ ...BaseOrderFields, action: z.literal("BREACH_WALL"), edge: DirectionSchema }),
+  z.object({
+    ...BaseOrderFields,
+    action: z.literal("BREACH_WALL"),
+    edge: DirectionSchema,
+    side: z.enum(["facing", "own"]).optional(),
+  }),
   z.object({ ...BaseOrderFields, action: z.literal("RECOVER") }),
   z.object({ ...BaseOrderFields, action: z.literal("RECRUIT"), count: z.number().int().min(1).max(RECRUIT_MAX_PER_TURN) }),
   z.object({ ...BaseOrderFields, action: z.literal("CHANGE_UNIFORM"), coat: ColorSchema, trim: ColorSchema }),
@@ -606,8 +631,9 @@ export function createInitialState(seed: number, rawRoster: unknown): GameState 
   for (const [i, c] of CENTRAL_DEPOT_COORDS.entries()) {
     const t = board[tileIndex(c.x, c.y)]!;
     t.terrain = depotTerrains[i]!;
-    t.supply = 600;
-    t.maxSupply = 600;
+    const depotSupply = t.terrain === "Field" ? 1000 : 600;
+    t.supply = depotSupply;
+    t.maxSupply = depotSupply;
     t.isCentralDepot = true;
   }
 
@@ -637,8 +663,9 @@ export function createInitialState(seed: number, rawRoster: unknown): GameState 
         const c = coords[i]!;
         const t = board[tileIndex(c.x, c.y)]!;
         t.terrain = assigned[i]!;
-        t.supply = 250;
-        t.maxSupply = 250;
+        const stdSupply = t.terrain === "Field" ? 450 : 250;
+        t.supply = stdSupply;
+        t.maxSupply = stdSupply;
       }
     }
   }
@@ -700,7 +727,7 @@ export function createInitialState(seed: number, rawRoster: unknown): GameState 
       strength: 10,
       ration: 1,
       uniform,
-      inventory: { stone: 0, gold: 50, grain: 50, wool: 0 },
+      inventory: { stone: 50, gold: 100, grain: 80, wool: 40 },
       protocolIds: [STARTER_PROTOCOL_ID],
     };
     nextRegimentSeq[cfg.id] = 2;

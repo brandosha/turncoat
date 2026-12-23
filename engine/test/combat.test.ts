@@ -5,7 +5,7 @@ import {
   type CommanderConfig,
   Rng,
   createInitialState,
-  edgeKey,
+  wallKey,
 } from "../src/rules/current/model.js";
 
 export const TEST_ROSTER: CommanderConfig[] = [
@@ -36,7 +36,8 @@ describe("Combat resolver", () => {
     // Clara loots Vance's full 100 gold, minus her own casualty attrition drop
     const claraEnd = state.regiments["clara_reg_1"]!;
     const claraLost = 18 - claraEnd.soldiers;
-    const expectedGold = 50 - Math.floor(50 * (claraLost / 18)) + 100;
+    const startGold = 100;
+    const expectedGold = startGold - Math.floor(startGold * (claraLost / 18)) + 100;
     assert.equal(claraEnd.inventory.gold, expectedGold);
   });
 
@@ -77,9 +78,9 @@ describe("Combat resolver", () => {
     claraReg.x = 0; claraReg.y = 0;
     vanceReg.x = 0; vanceReg.y = 0;
 
-    // Wall off both exits from (0,0): E (1,0) and S (0,1)
-    state.walls[edgeKey({ x: 0, y: 0 }, { x: 1, y: 0 })] = { hp: 30, active: true };
-    state.walls[edgeKey({ x: 0, y: 0 }, { x: 0, y: 1 })] = { hp: 30, active: true };
+    // Wall off both exits from (0,0): opposing walls on (1,0):W and (0,1):N keyed to Olive (blocking Crimson retreat)
+    state.walls[wallKey({ x: 1, y: 0 }, "W")] = { hp: 30, active: true, trimKey: "Olive" };
+    state.walls[wallKey({ x: 0, y: 1 }, "N")] = { hp: 30, active: true, trimKey: "Olive" };
 
     state.protocols["p_flee"] = {
       id: "p_flee",

@@ -2,7 +2,7 @@
 
 ## 1. Overview, Campaign Structure & Victory
 
-Turncoat is a concurrent-turn, **6-player** industrial war-room social-deduction strategy game played on a $6 \times 6$ **grid** of depleting resource squares over **25-day campaigns**. Each player commands up to **3 autonomous regiments** that carry physical resource inventories, wear a **36-color uniform** (`Coat` + `Trim` from 6 base colors), and follow boolean **Combat Protocols** over the field telegraph to decide whether to retreat, stand down, focus-fire, or attack.
+Turncoat is a concurrent-turn, **6-player** industrial war-room social-deduction strategy game played on a $6 \times 6$ **grid** of depleting resource squares over **30-day campaigns**. Each player commands up to **4 autonomous regiments** that carry physical resource inventories, wear a **36-color uniform** (`Coat` + `Trim` from 6 base colors), and follow boolean **Combat Protocols** over the field telegraph to decide whether to retreat, stand down, focus-fire, or attack.
 
 * **Capitals (Starting Mines) & Central Depots:** Squares have no permanent territory ownership, but each player's **starting Mine** serves as their **Capital**—the 6 Capitals are the only squares where regiments can `RECRUIT`, and capturing an undefended enemy Capital awards a one-time **`+10` Campaign Score** bounty. Strategic tension emerges between defending/raiding the **6 outer-ring Capitals (Mines)** and contesting the **4 high-supply Central Depots**.
 
@@ -10,7 +10,7 @@ Turncoat is a concurrent-turn, **6-player** industrial war-room social-deduction
 
 * **Early Campaign End ($\le 2$ Survivors):** Because up to **2** surviving players advance, the campaign ends immediately at the end of any turn where **2 or fewer players remain alive**. Surviving players advance immediately, ranked by the scoring criteria below.
 
-* **Campaign Scoring (Day 25 or Early End):** Rank surviving players by:
+* **Campaign Scoring (Day 30 or Early End):** Rank surviving players by:
 
   1. **Campaign Score** = **Total Enemy Soldiers Killed** *(combat kills; self-kills never count)* + **`10` per Enemy Capital Captured** *(one-time sack bounty per Capital)*.
 
@@ -24,7 +24,7 @@ Turncoat is a concurrent-turn, **6-player** industrial war-room social-deduction
 
 * **Multi-Campaign Advancement (Endgame Shot Clock):**
   * **Early End ($\le 2$ Survivors):** Up to the **Top 2** surviving players advance to the next campaign (if only 1 survives, only that survivor advances).
-  * **Day 25 Expiry (3+ Survivors):** If **3 or more players** remain alive at the end of Day 25, **only Rank #1 advances**—Rank #2 and below are eliminated. *(This shot clock forces #2 and #3 to eliminate a rival before Day 25 so the campaign ends early with 2 advancing survivors.)*
+  * **Day 30 Expiry (3+ Survivors):** If **3 or more players** remain alive at the end of Day 30, **only Rank #1 advances**—Rank #2 and below are eliminated. *(This shot clock forces #2 and #3 to eliminate a rival before Day 30 so the campaign ends early with 2 advancing survivors.)*
   * Remaining seats in the 6-player roster are filled by new entrants. The board, walls, tile `supply`, regiments, uniforms, and inventories reset cleanly between campaigns—only player identities, memories, and reputations carry over.
 
 ## 2. The Board, Breachable Walls & Resources
@@ -34,7 +34,7 @@ The board is a $6 \times 6$ **grid** (`0..5, 0..5`) totaling 36 squares, with `(
 | Square Type | Resource | Base Yield / Soldier | Primary Role |
 | ----- | ----- | ----- | ----- |
 | **Quarry** | `Stone` | `8` | Build and repair physical edge walls (`BUILD_WALL`: `2 Stone/HP`, `50 Stone` to activate at `25 HP`, `100 Stone` for a full wall). |
-| **Mine** | `Gold` | `8` | Capital investment (`RECRUIT`: `20 Gold/soldier`, `SPLIT`: `40 Gold`, `DRAFT_PROTOCOL`: `80 Gold + 40 Wool`, `PATCH_PROTOCOL`: `40 Gold + 20 Wool`). |
+| **Mine** | `Gold` | `8` | Capital investment (`RECRUIT`: `20 Gold/soldier`, `DRAFT_PROTOCOL`: `80 Gold + 40 Wool`, `PATCH_PROTOCOL`: `40 Gold + 20 Wool`). |
 | **Field** | `Grain` | `8` | Daily upkeep rations (`1..3` per soldier) and recovery scaling. |
 | **Pasture** | `Wool` | `8` | Uniform dyes (`CHANGE_UNIFORM`: `5 Wool/soldier` per component), cross-uniform `TRANSFER`, and protocol drafting/patching (`DRAFT_PROTOCOL`: `40 Wool`, `PATCH_PROTOCOL`: `20 Wool`). |
 
@@ -44,11 +44,11 @@ The board is a $6 \times 6$ **grid** (`0..5, 0..5`) totaling 36 squares, with `(
 
     * **One-Time Capital Capture Bounty (`+10` Score):** If at the end of Phase 4 `COMBAT` an uncaptured Capital has **0 regiments belonging to its original owner** and **at least 1 non-owner regiment**, the Capital is **captured (sacked)** permanently (`captured = true`), awarding **`+10` Campaign Score** to the non-owner player with the most soldiers on that square (tie-break: random). The original owner is **not** eliminated while they still have soldiers elsewhere, and peaceful ally co-occupation while the owner holds the Capital does **not** trigger a capture.
 
-  * **Turn 1 Starting Loadout:** Each player starts with **1 regiment** (`10` soldiers, `10` strength, `ration = 1`), a distinct solid signature `Uniform` (`Coat == Trim`, e.g., `Crimson/Crimson`, pre-bound to `$SELF`), baseline inventory (`50 Grain`, `50 Gold`), and 1 free pre-equipped **Starter Protocol** (`stand_down: "uniform IS $SELF"`, `attack: "uniform IS NOT $SELF"`). All players' Day 1 **starting uniforms and starting Mine coordinates** are publicly announced at the start of the campaign.
+  * **Turn 1 Starting Loadout:** Each player starts with **1 regiment** (`10` soldiers, `10` strength, `ration = 1`), a distinct solid signature `Uniform` (`Coat == Trim`, e.g., `Crimson/Crimson`, pre-bound to `$SELF`), baseline inventory (`80 Grain`, `100 Gold`, `50 Stone`, `40 Wool`), and 1 free pre-equipped **Starter Protocol** (`stand_down: "uniform IS $SELF"`, `attack: "uniform IS NOT $SELF"`). All players' Day 1 **starting uniforms and starting Mine coordinates** are publicly announced at the start of the campaign.
 
-  * **4 Central Depots (`(2,2), (2,3), (3,2), (3,3)`):** Always generated as **2 Fields (`Grain`)** and **2 Pastures (`Wool`)**, each starting at `supply = 600`, `max_supply = 600`.
+  * **4 Central Depots (`(2,2), (2,3), (3,2), (3,3)`):** Always generated as **2 Fields (`Grain`, `supply = 1000`, `max_supply = 1000`)** and **2 Pastures (`Wool`, `supply = 600`, `max_supply = 600`)**.
 
-  * **26 Standard Squares:** Semi-balanced distribution of **Quarries**, **Fields**, and **Pastures** (guaranteeing every quadrant has access to all three types), each starting at `supply = 250`, `max_supply = 250`.
+  * **26 Standard Squares:** Semi-balanced distribution of **Quarries** (`250`), **Fields** (`450`), and **Pastures** (`250`), guaranteeing every quadrant has access to all three types.
 
 * **Finite Tile `supply` & Exponential Decay:** Every square tracks a finite resource `supply` pool against its `max_supply`.
 
@@ -60,15 +60,15 @@ The board is a $6 \times 6$ **grid** (`0..5, 0..5`) totaling 36 squares, with `(
 
     `Gain` is subtracted from the square's `supply`. *(If multiple regiments harvest the same square on the same turn and their combined `Gain` exceeds remaining `supply`, the remaining `supply` is split proportionally among them.)* Once a square hits `0` supply, it yields `0`.
 
-* **Edge Walls (Physical & Vision Barriers):** Walls sit on the shared boundary between two adjacent squares (N, S, E, W) with a maximum of **`50 HP`** and track an `active` state.
+* **Directional Edge Walls (One-Way Ramparts & Trim-Keyed Gates):** Walls are **directional** and sit on a specific tile's side of a shared edge (`x,y:DIR`, e.g., `1,4:N` is built on `(1,4)` facing North toward `(1,3)`). Two regiments on adjacent tiles may each build their own wall facing opposite directions on the same shared edge. Each wall has a maximum of **`50 HP`**, tracks an `active` state, and stores a **`trimKey`** color locked to the builder's `uniform.trim` when first built from `0 HP` (persisting through repairs until destroyed to `0 HP`).
 
-  * **`25 HP` Activation Threshold:** A wall under construction (`1..24 HP`) is **inactive** (passable and transparent). Once a wall reaches **`25 HP`**, it becomes **active** and remains active until breached all the way down to **`0 HP`** (where it is destroyed and becomes inactive again).
+  * **`25 HP` Activation Threshold:** A wall under construction (`1..24 HP`) is **inactive** (passable and transparent). Once a wall reaches **`25 HP`**, it becomes **active** and remains active until breached all the way down to **`0 HP`** (where it is destroyed and removed).
 
-  * **Movement Block:** `MOBILIZE` and `RETREAT` **cannot** cross an **active** wall.
+  * **One-Way Vision Block:** An **active** wall on tile $A$ facing neighbor $B$ strictly blocks **incoming** line-of-sight from $B \to A$ (including Manhattan-2 straight and diagonal paths that step $B \to A$). Regiments on $A$ can always **see outward** ($A \to B$) over their own rampart.
 
-  * **Vision Block:** **Active** walls symmetrically block line-of-sight paths across that shared edge (affecting both Manhattan distance 1 and distance 2 vision).
+  * **Trim-Keyed Gate (Incoming Movement & Retreat):** An **active** wall on tile $A$ facing neighbor $B$ blocks `MOBILIZE` and `RETREAT` entering $A$ from $B \to A$ **unless** the moving regiment's **`uniform.trim == wall.trimKey`** (allowing allies—or disguised spies—with the matching Trim to pass freely). Regiments already on $A$ are always free to march or retreat outward ($A \to B$, unless $B$ has its own active wall facing $A$).
 
-  * **Mass-Based Building & Breaching:** Both `BUILD_WALL` and `BREACH_WALL` scale with regiment mass using $\max(1, \lfloor \text{soldiers} \times 2.4 \times \text{str\_mult} \rfloor)$ (so a fresh 10-soldier regiment builds or breaches `30 HP` in a single action—activating a `25 HP` wall immediately—while tiny 1–3 soldier scouts still only manage `3–9 HP`). `BUILD_WALL` adds up to that amount of HP (capped at `50 HP`, costing `2 Stone` per HP added, activating the wall once it hits `25 HP`), while `BREACH_WALL` subtracts that amount of HP from any wall with `HP > 0` (including inactive walls under construction) down to `0 HP`. Because turns resolve in **`MOBILIZE`** $\rightarrow$ **`BUILD_WALL`** $\rightarrow$ **`BREACH_WALL`** order, a wall breached to `0 HP` is guaranteed to be passable at the start of the next turn before any rebuild occurs.
+  * **Mass-Based Building & Breaching:** Both `BUILD_WALL` and `BREACH_WALL` scale with regiment mass using $\max(1, \lfloor \text{soldiers} \times 2.4 \times \text{str\_mult} \rfloor)$ (so a fresh 10-soldier regiment builds or breaches `30 HP` in a single action—activating a `25 HP` wall immediately—while tiny 1–3 soldier scouts still only manage `3–9 HP`). `BUILD_WALL(edge)` builds or repairs the wall on your own tile's `edge` (capped at `50 HP`, costing `2 Stone` per HP added). `BREACH_WALL(edge, side?)` defaults to `side: "facing"`, attacking the opposing wall on the neighbor's side facing you (falling back to your own side's wall if no facing wall exists); pass `side: "own"` to explicitly demolish your own wall. Because turns resolve in **`MOBILIZE`** $\rightarrow$ **`BUILD_WALL`** $\rightarrow$ **`BREACH_WALL`** order, a wall breached to `0 HP` is guaranteed to be passable at the start of the next turn before any rebuild occurs.
 
 ## 3. Player State & Regiment Anatomy
 
@@ -76,7 +76,7 @@ The board is a $6 \times 6$ **grid** (`0..5, 0..5`) totaling 36 squares, with `(
 
 Every player maintains:
 
-* **Regiment Cap:** Maximum of **3 active regiments** at any time.
+* **Regiment Cap:** Maximum of **4 active regiments** at any time.
 
 * **Protocol Library (`protocols`):** A registry of **Combat Protocols** drafted or received via Telegraphs (`id`, `name`, `author`, `version`, `retreat`, `stand_down`, `focus`, `attack`). Protocols take `0` inventory capacity and do not auto-apply to regiments.
 
@@ -127,11 +127,11 @@ Every regiment tracks:
 
 Players **never** see other players' identities or regiment IDs on the board—only Day 1 starting uniforms and starting Mine coordinates are public, making subsequent disguises and uniform swaps untraceable behind walls.
 
-* **Global Terrain, Walls & Coarse Supply Visibility:** All players see the full $6 \times 6$ board's **terrain types, wall HP / `active` state, and coarse tile `supply` tier** (`Full`: 76–100%, `High`: 51–75%, `Med`: 26–50%, `Low`: 1–25%, `Empty`: 0%) every turn. Exact numeric `supply` is visible **only** on squares within a regiment's vision.
+* **Global Terrain, Walls & Coarse Supply Visibility:** All players see the full $6 \times 6$ board's **terrain types, directional wall HP / `active` / `trimKey` state, and coarse tile `supply` tier** (`Full`: 76–100%, `High`: 51–75%, `Med`: 26–50%, `Low`: 1–25%, `Empty`: 0%) every turn. Exact numeric `supply` is visible **only** on squares within a regiment's vision.
 
-* **Manhattan Distance 2 Vision (Strict Active-Wall Shadows):** A regiment has vision on its own square, any orthogonally adjacent square (distance 1) with no active wall on the shared edge, any straight-line distance-2 square with no active wall on either step, and any **diagonal** distance-2 square **only if BOTH 2-step orthogonal paths are unblocked** (blocking either path casts a shadow over the corner). On every visible square, the regiment sees exact tile `supply` plus the **total non-own soldier count and distinct actions taken on the previous turn, grouped by `{ coat, trim }` uniform**. Individual enemy regiment boundaries and IDs are never revealed.
+* **Manhattan Distance 2 Vision (Strict One-Way Wall Shadows):** A regiment has vision on its own square, any orthogonally adjacent square (distance 1) with no active facing wall blocking entry into that square, any straight-line distance-2 square with no active facing wall on either step, and any **diagonal** distance-2 square **only if BOTH 2-step orthogonal paths are unblocked** (any active facing wall on either path casts a shadow over the corner). On every visible square, the regiment sees exact tile `supply` plus the **total non-own soldier count and distinct actions taken on the previous turn, grouped by `{ coat, trim }` uniform**. Individual enemy regiment boundaries and IDs are never revealed.
 
-* **Public Leaderboard:** At the end of every turn, all players see the current **Campaign Score** (`kills + 10 × capitalsCaptured`), kills, capitals captured, and live **projected `rank`** / **`advancing`** status by **commander name** (reflecting the Endgame Shot Clock: if 3+ players are still alive, only `#1` is projected to advance on Day 25; reducing the field to $\le 2$ survivors advances both). Exact enemy soldier counts, resources, and uniforms are never revealed.
+* **Public Leaderboard:** At the end of every turn, all players see the current **Campaign Score** (`kills + 10 × capitalsCaptured`), kills, capitals captured, and live **projected `rank`** / **`advancing`** status by **commander name** (reflecting the Endgame Shot Clock: if 3+ players are still alive, only `#1` is projected to advance on Day 30; reducing the field to $\le 2$ survivors advances both). Exact enemy soldier counts, resources, and uniforms are never revealed.
 
 * **Private Telegraphs & Protocol Sharing:** Concurrent with turn orders, each player may send up to **3 private Telegraphs per turn** (max **2–3 sentences** each), addressed by **commander name** (never uniform color) and delivered at the start of the next turn. A Telegraph may optionally attach a protocol from the sender's library (`SEND_PROTOCOL(commander_name, protocol_id)`). Receiving a protocol adds it to the recipient's library without auto-equipping it.
 
@@ -147,8 +147,8 @@ All players submit orders concurrently. Each regiment executes **one** action pe
 | ----- | ----- | ----- | ----- |
 | **`HARVEST`** | Free | `-1` | Gather $\min(\text{supply}, \lfloor \text{soldiers} \times 8 \times \text{str\_mult} \times (\text{supply} / \text{max\_supply}) \rfloor)$ from the occupied square and deduct it from `supply`. Excess above capacity is dropped. |
 | **`MOBILIZE(dir)`** | Free | `-2` *(move)* / `-1` *(stay)* | Move to an adjacent square (`N, S, E, W`) if no **active** wall blocks the edge, recording the departed square for retreat priority (`-2` strength); or pass `stay` to hold position and force a combat check (`-1` strength). |
-| **`BUILD_WALL(edge)`** | `2 Stone` per HP added | `-1` | Build or repair a wall on edge (`N, S, E, W`), adding up to $\max(1, \lfloor \text{soldiers} \times 2.4 \times \text{str\_mult} \rfloor)$ HP (capped at `50 HP` max and available `Stone`). Becomes **active** once it reaches `25 HP`. |
-| **`BREACH_WALL(edge)`** | Free | `-2` | Attack a wall (`HP > 0`) on edge (`N, S, E, W`), dealing $\max(1, \lfloor \text{soldiers} \times 2.4 \times \text{str\_mult} \rfloor)$ damage to its HP. Destroys and deactivates the wall at `0 HP`. |
+| **`BUILD_WALL(edge)`** | `2 Stone` per HP added | `-1` | Build or repair a directional wall on your tile's `edge` (`N, S, E, W`), adding up to $\max(1, \lfloor \text{soldiers} \times 2.4 \times \text{str\_mult} \rfloor)$ HP (capped at `50 HP` max and available `Stone`). Sets `trimKey = uniform.trim` when built from `0 HP`. Becomes **active** at `25 HP`. |
+| **`BREACH_WALL(edge, side?)`** | Free | `-2` | Attack a wall (`HP > 0`) on `edge` (`N, S, E, W`), dealing $\max(1, \lfloor \text{soldiers} \times 2.4 \times \text{str\_mult} \rfloor)$ damage. `side` defaults to `"facing"` (opposing wall on neighbor's side, falling back to `"own"` if none); pass `"own"` to demolish your own side's wall. Destroys the wall at `0 HP`. |
 | **`RECOVER`** | Free (uses turn) | `-1` | Idle rest day; **doubles** the `strength` gained from that turn's daily `Grain` ration. |
 | **`RECRUIT(count)`** | `20 Gold * count` | `-1` | **Requires standing on any Capital (Mine) square** (own, ally-shared, or captured). Increase `soldiers` by `count` (**capped at max `10` soldiers per regiment per turn**). New soldiers enter at `10` strength and merge via floored soldier-weighted average. |
 | **`CHANGE_UNIFORM(coat, trim)`** | `5 Wool * soldiers` per changed component (`10/soldier` if both) | `-1` | Re-dye `Coat`, `Trim`, or both. No charge for unchanged components. |
@@ -156,7 +156,7 @@ All players submit orders concurrently. Each regiment executes **one** action pe
 | **`PATCH_PROTOCOL(protocol_id, tiers)`** | `40 Gold + 20 Wool` | `-1` | **Author-only.** Increment `version` and update the live 4-tier formulas of `protocol_id` in-place (max **8 `AND`/`OR` operators per tier**). Immediately propagates over the field telegraph to all regiments tuned to `protocol_id` with **no push alert**—updated `version` and formulas appear silently in recipients' protocol libraries on the next turn. |
 | **`ADOPT_PROTOCOL(protocol_ids[])`** | Free (uses turn) | `-1` | Tune the regiment to the listed protocols from the player's library as its active loadout, combining each of the 4 tiers live via `(...) OR (...)` and resolving `$PARAMS` live at combat time. Rejects only if any combined tier exceeds **16 `AND`/`OR` operators**. |
 | **`TRANSFER(target, soldiers, resources)`** | `5 Wool * soldiers` per differing uniform component (`10/soldier` if both differ, `0` if `soldiers == 0`) | `-1` | Atomically transfer soldiers and/or resources to a co-occupying regiment (requires mutual `STAND_DOWN`, i.e., neither regiment evaluates `RETREAT`, `FOCUS`, or `ATTACK` against the other at Round 1). Target an own regiment by `target_regiment_id`, or another player's regiment by `target_uniform` (requires the receiving regiment to list the sender's uniform in its per-regiment `accept_from` list for that turn). If multiple non-own regiments on the square match `target_uniform` and consent via `accept_from`, transfers to the **largest consenting regiment (tie-break: random)**. Receiving regiment updates `strength` to the floored soldier-weighted average. Blocks only if sender would drop to $< 1$ soldier; incoming overflow is dropped proportionally. |
-| **`SPLIT(soldiers, resources)`** | `40 Gold` | `-1` | Divide into two regiments on the same square; the new regiment inherits the parent regiment's exact `strength`, `uniform`, `protocol`, and `ration`. Blocked if player is already at the **3-regiment cap** or either regiment would have $< 1$ soldier; excess inventory is dropped proportionally. |
+| **`SPLIT(soldiers, resources)`** | Free | `-1` | Divide into two regiments on the same square; the new regiment inherits the parent regiment's exact `strength`, `uniform`, `protocol`, and `ration`. Blocked if player is already at the **4-regiment cap** or either regiment would have $< 1$ soldier; excess inventory is dropped proportionally. |
 
 ## 6. Combat System (Uncapped 4-Tier Boolean Resolver)
 

@@ -487,9 +487,16 @@
           ];
           for (const [d, nx, ny] of dirs) {
             if (nx < 0 || nx > 5 || ny < 0 || ny > 5) continue;
-            const w = walls[wallEdgeKey(x, y, nx, ny)];
-            if (w && w.hp > 0) {
-              wallHtml += `<div class="wall ${d} ${w.hp >= 25 ? "active" : "partial"}" title="Wall HP: ${w.hp}"></div>`;
+            // New directional wall on this tile's side (`x,y:DIR`) or legacy undirected wall (`x1,y1|x2,y2`)
+            const dirWall = walls[`${x},${y}:${d}`];
+            const legacyWall = walls[wallEdgeKey(x, y, nx, ny)];
+            const w = dirWall?.hp > 0 ? dirWall : legacyWall?.hp > 0 ? legacyWall : null;
+            if (w) {
+              const trimStyle = w.trimKey ? `background:${colorStyle(w.trimKey).border};` : "";
+              const title = w.trimKey
+                ? `Directional Wall (${x},${y}:${d}) · HP ${w.hp} · Trim Key: ${w.trimKey}`
+                : `Wall HP: ${w.hp}`;
+              wallHtml += `<div class="wall ${d} ${w.hp >= 25 ? "active" : "partial"}" style="${w.hp >= 25 ? trimStyle : ""}" title="${esc(title)}"></div>`;
             }
           }
 

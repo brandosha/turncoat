@@ -4,6 +4,7 @@ import {
   CAPITAL_CAPTURE_BONUS,
   DIRECTIONS,
   MAX_DAYS,
+  type Color,
   type CombatReceipt,
   type Day1Spawn,
   type DeliveredDispatch,
@@ -20,7 +21,7 @@ import {
   formatUniform,
   getTile,
   inBounds,
-  isWallActive,
+  isVisionBlocked,
   maxInventory,
   stepCoord,
   totalInventory,
@@ -83,7 +84,7 @@ export interface PlayerSnapshot {
     capitalCaptured?: boolean;
     coarseSupply: "Full" | "High" | "Med" | "Low" | "Empty";
   }>;
-  walls: Record<string, { hp: number; active: boolean }>;
+  walls: Record<string, { hp: number; active: boolean; trimKey: Color }>;
   protocols: Protocol[];
   inboxTelegraphs: DeliveredTelegraph[];
   dispatches: DeliveredDispatch[];
@@ -120,11 +121,11 @@ export function buildPlayerSnapshot(
 
     for (const dir of DIRECTIONS) {
       const step1 = stepCoord(start.x, start.y, dir);
-      if (!step1 || isWallActive(state, start, step1)) continue;
+      if (!step1 || isVisionBlocked(state, start, step1)) continue;
       visibleKeys.add(coordKey(step1.x, step1.y));
       // Straight distance 2
       const step2 = stepCoord(step1.x, step1.y, dir);
-      if (step2 && !isWallActive(state, step1, step2)) {
+      if (step2 && !isVisionBlocked(state, step1, step2)) {
         visibleKeys.add(coordKey(step2.x, step2.y));
       }
     }
@@ -138,8 +139,8 @@ export function buildPlayerSnapshot(
         const target = { x: tx, y: ty };
         const midA = { x: start.x + dx, y: start.y };
         const midB = { x: start.x, y: start.y + dy };
-        const pathAOpen = !isWallActive(state, start, midA) && !isWallActive(state, midA, target);
-        const pathBOpen = !isWallActive(state, start, midB) && !isWallActive(state, midB, target);
+        const pathAOpen = !isVisionBlocked(state, start, midA) && !isVisionBlocked(state, midA, target);
+        const pathBOpen = !isVisionBlocked(state, start, midB) && !isVisionBlocked(state, midB, target);
         if (pathAOpen && pathBOpen) {
           visibleKeys.add(coordKey(tx, ty));
         }
@@ -280,7 +281,7 @@ export function buildPlayerSnapshot(
     walls: Object.fromEntries(
       Object.entries(state.walls)
         .filter(([, w]) => w.hp > 0)
-        .map(([k, w]) => [k, { hp: w.hp, active: w.active }]),
+        .map(([k, w]) => [k, { hp: w.hp, active: w.active, trimKey: w.trimKey }]),
     ),
     protocols,
     inboxTelegraphs,
@@ -302,17 +303,18 @@ export function buildTurnPrompt(state: GameState, playerId: string, snapshot: Pl
     "# Turncoat — Turn-Based Strategy Board Game (Daily Turn Briefing)",
     "",
     "You are playing **Turncoat**, a fictional 6-player turn-based strategy board game (in the tradition of *Diplomacy* and *Risk*) set on a 6x6 grid of resource tiles.",
-    "Endgame Shot Clock & Capitals: If the field drops to **2 or fewer survivors**, the campaign ends immediately and **both survivors advance**. If **3+ players** are still alive at the end of Day 25, **ONLY Rank #1 advances**. Your starting Mine is your **Capital**—`RECRUIT` only works on the 6 Capital squares (own, ally-shared, or captured), and capturing an undefended enemy Capital awards a one-time **+10 Campaign Score** (`Score = Enemy Kills + 10 × Enemy Capitals Captured`). Combat runs until one side remains, retreats, or stands down (no 5-round cap).",
+    "Endgame Shot Clock & Capitals: If the field drops to **2 or fewer survivors**, the campaign ends immediately and **both survivors advance**. If **3+ players** are still alive at the end of Day 30, **ONLY Rank #1 advances**. Your starting Mine is your **Capital**—`RECRUIT` only works on the 6 Capital squares (own, ally-shared, or captured), and capturing an undefended enemy Capital awards a one-time **+10 Campaign Score** (`Score = Enemy Kills + 10 × Enemy Capitals Captured`). Combat runs until one side remains, retreats, or stands down (no 5-round cap).",
     "Each day starts a fresh session with your previous `private_thought` (Commander's Log) attached as your memory. Keep it candid for the audience, and always carry forward your **multi-turn plan**—active deals, promised coordinates, protocol traps, suspicions, and grudges you need to remember tomorrow.",
     "Grid orientation: `(0,0)` is Northwest (top-left). `N = (x, y-1)`, `S = (x, y+1)`, `E = (x+1, y)`, `W = (x-1, y)`.",
     "",
     "## Action Quick Reference (1 action per regiment; optional `ration`: 1..3, `accept_from`: [\"Coat/Trim\"])",
     "- `HARVEST` | `RECOVER`",
     "- `MOBILIZE`: `{ dir: \"N\"|\"S\"|\"E\"|\"W\"|\"stay\" }`",
-    "- `BUILD_WALL` / `BREACH_WALL`: `{ edge: \"N\"|\"S\"|\"E\"|\"W\" }`",
+    "- `BUILD_WALL`: `{ edge: \"N\"|\"S\"|\"E\"|\"W\" }` (directional rampart on your tile's edge; one-way vision, Trim-keyed gate)",
+    "- `BREACH_WALL`: `{ edge: \"N\"|\"S\"|\"E\"|\"W\", side?: \"facing\"|\"own\" }` (defaults to opposing wall facing you)",
     "- `RECRUIT`: `{ count: 1..10 }` (20 Gold/soldier; **must stand on any Capital/Mine square**)",
     "- `CHANGE_UNIFORM`: `{ coat, trim }` (5 Wool/soldier per changed component)",
-    "- `SPLIT`: `{ soldiers: >=1, resources?: { stone, gold, grain, wool } }` (40 Gold)",
+    "- `SPLIT`: `{ soldiers: >=1, resources?: { stone, gold, grain, wool } }` (Free; max 4 regiments)",
     "- `TRANSFER`: `{ target_regiment_id | target_uniform, soldiers?, resources? }`",
     "- `DRAFT_PROTOCOL`: `{ name, tiers: { retreat?, stand_down?, focus?, attack? } }` (80 Gold + 40 Wool)",
     "- `PATCH_PROTOCOL`: `{ protocol_id, tiers: { ... } }` (40 Gold + 20 Wool, author-only)",

@@ -114,6 +114,7 @@ const submissionJsonSchema = JSON.stringify({
           },
           dir: { type: "string", enum: [...DIRECTIONS, "stay"] },
           edge: { type: "string", enum: [...DIRECTIONS] },
+          side: { type: "string", enum: ["facing", "own"] },
           count: { type: "integer", minimum: 1, maximum: 10 },
           coat: { type: "string", enum: [...COLORS] },
           trim: { type: "string", enum: [...COLORS] },
