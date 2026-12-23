@@ -1,5 +1,5 @@
 import {
-  COMBAT_MAX_ROUNDS,
+  COMBAT_SAFETY_MAX_ROUNDS,
   DIRECTIONS,
   LETHALITY_K,
   RESOURCE_TYPES,
@@ -162,7 +162,7 @@ export function resolveCombatSquare(
   const rounds: CombatRoundLog[] = [];
   const followUpCoords: Coord[] = [];
 
-  for (let round = 1; round <= COMBAT_MAX_ROUNDS; round++) {
+  for (let round = 1; round <= COMBAT_SAFETY_MAX_ROUNDS; round++) {
     const active = participants.filter(p => p.reg.soldiers > 0 && !p.retreated);
     if (active.length < 2) break;
 
@@ -242,11 +242,16 @@ export function resolveCombatSquare(
       decisions.set(me.reg.id, { tier: "STAND_DOWN" });
     }
 
-    // Mutual Ceasefire: everyone stands down
-    if (active.every(p => decisions.get(p.reg.id)!.tier === "STAND_DOWN")) {
+    // Stop immediately if no active regiment chooses FOCUS or ATTACK
+    // (covers mutual STAND_DOWN ceasefire and all-PINNED_RETREAT stall)
+    const anyAttacking = active.some(p => {
+      const t = decisions.get(p.reg.id)!.tier;
+      return t === "FOCUS" || t === "ATTACK";
+    });
+    if (!anyAttacking) {
       rounds.push({
         round,
-        actions: active.map(p => ({ uniform: formatUniform(p.reg.uniform), tier: "STAND_DOWN" })),
+        actions: active.map(p => ({ uniform: formatUniform(p.reg.uniform), tier: decisions.get(p.reg.id)!.tier })),
       });
       break;
     }

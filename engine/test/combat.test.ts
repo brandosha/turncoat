@@ -99,4 +99,19 @@ describe("Combat resolver", () => {
     // Pinned Clara deals 0 damage -> Vance still has 10 soldiers
     assert.equal(vanceReg.soldiers, 10);
   });
+
+  it("runs uncapped combat rounds until one side is wiped when neither retreats or stands down", () => {
+    const state = createInitialState(101, TEST_ROSTER);
+    const claraReg = state.regiments["clara_reg_1"]!;
+    const vanceReg = state.regiments["vance_reg_1"]!;
+    claraReg.x = 2; claraReg.y = 2; claraReg.soldiers = 10; claraReg.strength = 5;
+    vanceReg.x = 2; vanceReg.y = 2; vanceReg.soldiers = 10; vanceReg.strength = 5;
+
+    const res = resolveCombatSquare(state, { x: 2, y: 2 }, false, Rng.fromSeed(9), new Map(), new Map());
+    assert.ok(res);
+    // Low-strength 10v10 takes more than 5 rounds to finish, and must end with exactly 1 survivor
+    assert.ok(res.receipt.rounds.length > 5);
+    const survivors = res.receipt.participants.filter(p => p.endSoldiers > 0);
+    assert.equal(survivors.length, 1);
+  });
 });

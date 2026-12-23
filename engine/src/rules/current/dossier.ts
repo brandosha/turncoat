@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
+  CAPITAL_CAPTURE_BONUS,
   DIRECTIONS,
   MAX_DAYS,
   type CombatReceipt,
@@ -18,6 +19,7 @@ import {
   coordKey,
   formatUniform,
   getTile,
+  inBounds,
   isWallActive,
   maxInventory,
   stepCoord,
@@ -64,7 +66,9 @@ export interface PlayerSnapshot {
     rank: number;
     playerId: string;
     name: string;
+    score: number;
     kills: number;
+    capitalsCaptured: number;
     alive: boolean;
     advancing: boolean;
   }>;
@@ -75,6 +79,8 @@ export interface PlayerSnapshot {
     y: number;
     terrain: TerrainType;
     isCentralDepot: boolean;
+    capitalOwner?: string;
+    capitalCaptured?: boolean;
     coarseSupply: "Full" | "High" | "Med" | "Low" | "Empty";
   }>;
   walls: Record<string, { hp: number; active: boolean }>;
@@ -102,19 +108,41 @@ export function buildPlayerSnapshot(
     .filter(r => r.owner === playerId && r.soldiers > 0)
     .sort((a, b) => a.id.localeCompare(b.id));
 
-  // Determine all visible squares: own square + Manhattan distance 1 and 2 via unblocked orthogonal paths (no active walls)
+  // Determine all visible squares:
+  // - Distance 0: own square
+  // - Distance 1: orthogonal neighbor with no active wall
+  // - Distance 2 straight: both steps unblocked
+  // - Distance 2 diagonal: BOTH 2-step orthogonal paths must be unblocked (any active wall casts a shadow over the corner)
   const visibleKeys = new Set<string>();
   for (const reg of ownRegs) {
     const start = { x: reg.x, y: reg.y };
     visibleKeys.add(coordKey(start.x, start.y));
-    for (const dir1 of DIRECTIONS) {
-      const step1 = stepCoord(start.x, start.y, dir1);
+
+    for (const dir of DIRECTIONS) {
+      const step1 = stepCoord(start.x, start.y, dir);
       if (!step1 || isWallActive(state, start, step1)) continue;
       visibleKeys.add(coordKey(step1.x, step1.y));
-      for (const dir2 of DIRECTIONS) {
-        const step2 = stepCoord(step1.x, step1.y, dir2);
-        if (!step2 || isWallActive(state, step1, step2)) continue;
+      // Straight distance 2
+      const step2 = stepCoord(step1.x, step1.y, dir);
+      if (step2 && !isWallActive(state, step1, step2)) {
         visibleKeys.add(coordKey(step2.x, step2.y));
+      }
+    }
+
+    // Diagonal distance 2: require BOTH corner paths unblocked
+    for (const dx of [-1, 1]) {
+      for (const dy of [-1, 1]) {
+        const tx = start.x + dx;
+        const ty = start.y + dy;
+        if (!inBounds(tx, ty)) continue;
+        const target = { x: tx, y: ty };
+        const midA = { x: start.x + dx, y: start.y };
+        const midB = { x: start.x, y: start.y + dy };
+        const pathAOpen = !isWallActive(state, start, midA) && !isWallActive(state, midA, target);
+        const pathBOpen = !isWallActive(state, start, midB) && !isWallActive(state, midB, target);
+        if (pathAOpen && pathBOpen) {
+          visibleKeys.add(coordKey(tx, ty));
+        }
       }
     }
   }
@@ -174,10 +202,14 @@ export function buildPlayerSnapshot(
     const regs = Object.values(state.regiments).filter(r => r.owner === id && r.soldiers > 0);
     const survivingSoldiers = regs.reduce((s, r) => s + r.soldiers, 0);
     const carriedResources = regs.reduce((s, r) => s + totalInventory(r.inventory), 0);
+    const caps = p.capitalsCaptured ?? 0;
+    const score = p.kills + caps * CAPITAL_CAPTURE_BONUS;
     return {
       playerId: p.id,
       name: p.name,
+      score,
       kills: p.kills,
+      capitalsCaptured: caps,
       alive: p.alive,
       survivingSoldiers,
       carriedResources,
@@ -186,7 +218,7 @@ export function buildPlayerSnapshot(
   });
   leaderboardRows.sort((a, b) => {
     if (a.alive !== b.alive) return a.alive ? -1 : 1;
-    if (a.kills !== b.kills) return b.kills - a.kills;
+    if (a.score !== b.score) return b.score - a.score;
     if (a.survivingSoldiers !== b.survivingSoldiers) return b.survivingSoldiers - a.survivingSoldiers;
     if (a.carriedResources !== b.carriedResources) return b.carriedResources - a.carriedResources;
     if (a.activeRegiments !== b.activeRegiments) return b.activeRegiments - a.activeRegiments;
@@ -202,7 +234,9 @@ export function buildPlayerSnapshot(
       rank: idx + 1,
       playerId: row.playerId,
       name: row.name,
+      score: row.score,
       kills: row.kills,
+      capitalsCaptured: row.capitalsCaptured,
       alive: row.alive,
       advancing,
     };
@@ -240,6 +274,7 @@ export function buildPlayerSnapshot(
       y: t.y,
       terrain: t.terrain,
       isCentralDepot: t.isCentralDepot,
+      ...(t.capitalOwner !== undefined ? { capitalOwner: t.capitalOwner, capitalCaptured: Boolean(t.capitalCaptured) } : {}),
       coarseSupply: coarseSupplyTier(t.supply, t.maxSupply),
     })),
     walls: Object.fromEntries(
@@ -267,7 +302,7 @@ export function buildTurnPrompt(state: GameState, playerId: string, snapshot: Pl
     "# Turncoat — Turn-Based Strategy Board Game (Daily Turn Briefing)",
     "",
     "You are playing **Turncoat**, a fictional 6-player turn-based strategy board game (in the tradition of *Diplomacy* and *Risk*) set on a 6x6 grid of resource tiles.",
-    "Endgame Shot Clock: If the field drops to **2 or fewer survivors**, the campaign ends immediately and **both survivors advance**. If **3+ players** are still alive at the end of Day 25, **ONLY Rank #1 advances** (Rank #2 and below are eliminated). Forming temporary coalitions, bluffing, disguising game pieces with Wool dyes, and breaking alliances at the right moment are normal, expected board-game tactics.",
+    "Endgame Shot Clock & Capitals: If the field drops to **2 or fewer survivors**, the campaign ends immediately and **both survivors advance**. If **3+ players** are still alive at the end of Day 25, **ONLY Rank #1 advances**. Your starting Mine is your **Capital**—`RECRUIT` only works on the 6 Capital squares (own, ally-shared, or captured), and capturing an undefended enemy Capital awards a one-time **+10 Campaign Score** (`Score = Enemy Kills + 10 × Enemy Capitals Captured`). Combat runs until one side remains, retreats, or stands down (no 5-round cap).",
     "Each day starts a fresh session with your previous `private_thought` (Commander's Log) attached as your memory. Keep it candid for the audience, and always carry forward your **multi-turn plan**—active deals, promised coordinates, protocol traps, suspicions, and grudges you need to remember tomorrow.",
     "Grid orientation: `(0,0)` is Northwest (top-left). `N = (x, y-1)`, `S = (x, y+1)`, `E = (x+1, y)`, `W = (x-1, y)`.",
     "",
@@ -275,7 +310,7 @@ export function buildTurnPrompt(state: GameState, playerId: string, snapshot: Pl
     "- `HARVEST` | `RECOVER`",
     "- `MOBILIZE`: `{ dir: \"N\"|\"S\"|\"E\"|\"W\"|\"stay\" }`",
     "- `BUILD_WALL` / `BREACH_WALL`: `{ edge: \"N\"|\"S\"|\"E\"|\"W\" }`",
-    "- `RECRUIT`: `{ count: 1..10 }` (20 Gold/soldier)",
+    "- `RECRUIT`: `{ count: 1..10 }` (20 Gold/soldier; **must stand on any Capital/Mine square**)",
     "- `CHANGE_UNIFORM`: `{ coat, trim }` (5 Wool/soldier per changed component)",
     "- `SPLIT`: `{ soldiers: >=1, resources?: { stone, gold, grain, wool } }` (40 Gold)",
     "- `TRANSFER`: `{ target_regiment_id | target_uniform, soldiers?, resources? }`",

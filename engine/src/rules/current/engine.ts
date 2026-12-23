@@ -1,6 +1,7 @@
 import { checkEliminations, isMutualStandDown, resolveCombatSquare } from "./combat.js";
 import {
   BASE_HARVEST_YIELD,
+  CAPITAL_CAPTURE_BONUS,
   DRAFT_PROTOCOL_GOLD,
   DRAFT_PROTOCOL_WOOL,
   GRID_SIZE,
@@ -483,6 +484,46 @@ export function resolveTurn(
     }
   }
 
+  // Evaluate one-time Capital Captures at end of Phase 4 COMBAT
+  for (const tile of state.board) {
+    if (!tile.capitalOwner || tile.capitalCaptured) continue;
+    const regsHere = Object.values(state.regiments).filter(
+      r => r.soldiers > 0 && r.x === tile.x && r.y === tile.y,
+    );
+    if (regsHere.length === 0) continue;
+    const ownerPresent = regsHere.some(r => r.owner === tile.capitalOwner);
+    if (ownerPresent) continue;
+
+    // Tally non-owner soldiers by player
+    const soldiersByPlayer = new Map<string, number>();
+    for (const r of regsHere) {
+      if (r.owner !== tile.capitalOwner) {
+        soldiersByPlayer.set(r.owner, (soldiersByPlayer.get(r.owner) ?? 0) + r.soldiers);
+      }
+    }
+    if (soldiersByPlayer.size === 0) continue;
+
+    let maxSoldiers = -1;
+    let tied: string[] = [];
+    for (const [pid, count] of soldiersByPlayer) {
+      if (count > maxSoldiers) {
+        maxSoldiers = count;
+        tied = [pid];
+      } else if (count === maxSoldiers) {
+        tied.push(pid);
+      }
+    }
+    const capturerId = tied.length === 1 ? tied[0]! : rng.pick(tied);
+    tile.capitalCaptured = true;
+    state.players[capturerId]!.capitalsCaptured += 1;
+    emit("phase4", "capital_captured", {
+      coord: { x: tile.x, y: tile.y },
+      capitalOwner: tile.capitalOwner,
+      capturedBy: capturerId,
+      bonus: CAPITAL_CAPTURE_BONUS,
+    });
+  }
+
   // --- Phase 5: ECONOMY & PROTOCOLS ---
   // 5a. HARVEST (grouped per tile for proportional supply sharing)
   const harvestersByTile = new Map<string, Regiment[]>();
@@ -536,6 +577,11 @@ export function resolveTurn(
 
     switch (order.action) {
       case "RECRUIT": {
+        const tile = getTile(state, reg.x, reg.y);
+        if (!tile.capitalOwner) {
+          emit("phase5", "recruit_rejected", { regimentId: reg.id, reason: "not_on_capital" });
+          break;
+        }
         const count = Math.min(order.count, RECRUIT_MAX_PER_TURN);
         const cost = count * RECRUIT_GOLD_COST;
         if (count >= 1 && reg.inventory.gold >= cost) {
@@ -738,12 +784,16 @@ export function computeFinalRankings(state: GameState, rng: Rng): PlayerRanking[
     const regs = Object.values(state.regiments).filter(r => r.owner === id && r.soldiers > 0);
     const survivingSoldiers = regs.reduce((s, r) => s + r.soldiers, 0);
     const carriedResources = regs.reduce((s, r) => s + totalInventory(r.inventory), 0);
+    const caps = p.capitalsCaptured ?? 0;
+    const score = p.kills + caps * CAPITAL_CAPTURE_BONUS;
     return {
       playerId: p.id,
       name: p.name,
       color: p.color,
       alive: p.alive,
+      score,
       kills: p.kills,
+      capitalsCaptured: caps,
       survivingSoldiers,
       carriedResources,
       activeRegiments: regs.length,
@@ -753,7 +803,7 @@ export function computeFinalRankings(state: GameState, rng: Rng): PlayerRanking[
 
   rows.sort((a, b) => {
     if (a.alive !== b.alive) return a.alive ? -1 : 1;
-    if (a.kills !== b.kills) return b.kills - a.kills;
+    if (a.score !== b.score) return b.score - a.score;
     if (a.survivingSoldiers !== b.survivingSoldiers) return b.survivingSoldiers - a.survivingSoldiers;
     if (a.carriedResources !== b.carriedResources) return b.carriedResources - a.carriedResources;
     if (a.activeRegiments !== b.activeRegiments) return b.activeRegiments - a.activeRegiments;
@@ -775,7 +825,9 @@ export function computeFinalRankings(state: GameState, rng: Rng): PlayerRanking[
       name: row.name,
       color: row.color,
       alive: row.alive,
+      score: row.score,
       kills: row.kills,
+      capitalsCaptured: row.capitalsCaptured,
       survivingSoldiers: row.survivingSoldiers,
       carriedResources: row.carriedResources,
       activeRegiments: row.activeRegiments,

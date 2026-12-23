@@ -189,12 +189,54 @@ describe("8-phase concurrent turn engine", () => {
     // Ensure snapshot JSON does not expose enemy regiment_id
     assert.equal(JSON.stringify(snap).includes("vance_reg_1"), false);
 
-    // Active wall between (2,2) and (2,3) should block straight-south Manhattan-2 vision to (2,4)
+    // Active wall between (2,2) and (2,3) should block straight-south (2,4) AND diagonal (3,3) (strict corner shadow)
     state.walls["2,2|2,3"] = { hp: 30, active: true };
     const walledSnap = buildPlayerSnapshot(state, "clara");
     assert.equal(walledSnap.visibleSquares.find(s => s.x === 2 && s.y === 4), undefined);
-    // Diagonal (3,3) is still reachable via (2,2)->(3,2)->(3,3)
-    assert.ok(walledSnap.visibleSquares.find(s => s.x === 3 && s.y === 3));
+    assert.equal(walledSnap.visibleSquares.find(s => s.x === 3 && s.y === 3), undefined);
+    // Unwalled diagonal (3,1) is still visible (both (2,2)->(3,2)->(3,1) and (2,2)->(2,1)->(3,1) open)
+    assert.ok(walledSnap.visibleSquares.find(s => s.x === 3 && s.y === 1));
+  });
+
+  it("restricts RECRUIT to Capital squares and awards one-time +10 score on undefended Capital capture", () => {
+    const state = createInitialState(42, TEST_ROSTER);
+    const clara = state.regiments["clara_reg_1"]!;
+    const vance = state.regiments["vance_reg_1"]!;
+    const claraCap = { x: clara.x, y: clara.y };
+
+    // Move Clara off her Capital onto a non-Capital square (2,2) and try to RECRUIT -> rejected
+    clara.x = 2; clara.y = 2; clara.inventory.gold = 100;
+    const t1 = resolveTurn(state, {
+      clara: { private_thought: "Try field recruit", orders: [{ regiment_id: "clara_reg_1", action: "RECRUIT", count: 2 }] },
+    });
+    assert.equal(t1.nextState.regiments["clara_reg_1"]!.soldiers, 10);
+    assert.ok(t1.events.some(e => e.type === "recruit_rejected"));
+
+    // Move Vance onto Clara's undefended Capital -> captures it for one-time +10 score AND can RECRUIT there
+    const state2 = createInitialState(42, TEST_ROSTER);
+    const clara2 = state2.regiments["clara_reg_1"]!;
+    const vance2 = state2.regiments["vance_reg_1"]!;
+    clara2.x = 2; clara2.y = 2; // leaves Capital undefended
+    vance2.x = claraCap.x; vance2.y = claraCap.y; vance2.inventory.gold = 100;
+
+    const t2 = resolveTurn(state2, {
+      vance: { private_thought: "Sack Clara's Capital and recruit", orders: [{ regiment_id: "vance_reg_1", action: "RECRUIT", count: 3 }] },
+    });
+    assert.equal(t2.nextState.players["vance"]!.capitalsCaptured, 1);
+    assert.equal(t2.nextState.regiments["vance_reg_1"]!.soldiers, 13);
+    assert.ok(t2.events.some(e => e.type === "capital_captured" && e.data.capturedBy === "vance"));
+
+    // Leaderboard reflects Vance at Rank #1 with score 10
+    const snap = buildPlayerSnapshot(t2.nextState, "clara");
+    assert.equal(snap.killLeaderboard[0]!.playerId, "vance");
+    assert.equal(snap.killLeaderboard[0]!.score, 10);
+    assert.equal(snap.killLeaderboard[0]!.capitalsCaptured, 1);
+
+    // Staying on already-captured Capital does NOT award a second +10 bounty
+    const t3 = resolveTurn(t2.nextState, {
+      vance: { private_thought: "Hold sacked capital", orders: [{ regiment_id: "vance_reg_1", action: "RECOVER" }] },
+    });
+    assert.equal(t3.nextState.players["vance"]!.capitalsCaptured, 1);
   });
 
   it("advances only Rank #1 when 3+ players survive to Day 25 (Endgame Shot Clock)", () => {

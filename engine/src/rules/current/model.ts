@@ -35,7 +35,8 @@ export const PATCH_PROTOCOL_GOLD = 40;
 export const PATCH_PROTOCOL_WOOL = 20;
 export const MAX_PROTOCOL_OPS_PER_TIER = 8;
 export const MAX_LOADOUT_OPS_PER_TIER = 16;
-export const COMBAT_MAX_ROUNDS = 5;
+export const COMBAT_SAFETY_MAX_ROUNDS = 50;
+export const CAPITAL_CAPTURE_BONUS = 10;
 export const LETHALITY_K = 0.30;
 export const STARVATION_DESERTION_RATE = 0.15;
 export const MAX_TELEGRAPHS_PER_TURN = 3;
@@ -94,6 +95,8 @@ export interface Tile {
   supply: number;
   maxSupply: number;
   isCentralDepot: boolean;
+  capitalOwner?: string;
+  capitalCaptured?: boolean;
 }
 
 export interface Wall {
@@ -123,6 +126,7 @@ export interface PlayerState {
   alive: boolean;
   eliminatedDay?: number;
   kills: number;
+  capitalsCaptured: number;
   params: Record<ParamName, PartialUniform | null>;
   knownProtocolIds: string[];
 }
@@ -178,7 +182,9 @@ export interface PlayerRanking {
   name: string;
   color: Color;
   alive: boolean;
+  score: number;
   kills: number;
+  capitalsCaptured: number;
   survivingSoldiers: number;
   carriedResources: number;
   activeRegiments: number;
@@ -666,6 +672,7 @@ export function createInitialState(seed: number, rawRoster: unknown): GameState 
       profile: cfg.profile,
       alive: true,
       kills: 0,
+      capitalsCaptured: 0,
       params: {
         $SELF: { coat: cfg.color, trim: cfg.color },
         $ALLY: null,
@@ -678,6 +685,10 @@ export function createInitialState(seed: number, rawRoster: unknown): GameState 
       playerState.initialLog = cfg.initial_log;
     }
     players[cfg.id] = playerState;
+
+    const spawnTile = board[tileIndex(spawn.x, spawn.y)]!;
+    spawnTile.capitalOwner = cfg.id;
+    spawnTile.capitalCaptured = false;
 
     const regId = `${cfg.id}_reg_1`;
     regiments[regId] = {
