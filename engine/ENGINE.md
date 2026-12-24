@@ -28,8 +28,8 @@ Seeded RNG is used for:
 * **Phase 4 Primary vs. Follow-Up Combat:**
   1. Resolve all primary triggered squares in deterministic coordinate order from `(0,0)` to `(5,5)`.
   2. Any retreat landing on an occupied square enqueues that destination square into a **Phase 4b** follow-up combat queue, resolved in FIFO / deterministic coordinate order until no follow-up checks remain.
-* **Capital Sieges:** After all Phase 4 combat, track the leading attacker and its consecutive days of control of each uncaptured capital. The third day awards the one-time capture points. The daily briefing exposes the siege counter without exposing the attacker’s identity.
-* **Phase 6 Harvest and Upkeep:** Surviving regiments that did not attack, get targeted, or attempt a retreat harvest at half yield on the tile where they finish. Split detachments inherit the parent’s combat restriction. Rations can draw from all available grain immediately after harvest.
+* **Capital Sieges:** Resolve control after combat and before recruitment. Only the controller can recruit. Three consecutive days of siege transfer control. The original owner reclaims it immediately on surviving there. Publish control and siege progress while keeping the pending attacker private. Captures are informational and score zero.
+* **Phase 6 Harvest and Upkeep:** Surviving regiments that did not attack, get targeted, or attempt a retreat harvest at full yield on the tile where they finish. Split detachments inherit the parent’s combat restriction. Rations can draw from all available grain immediately after harvest.
 * **Auto-Clamp Overflow:** To avoid brittle exact-arithmetic rejections, any incoming resource gain (passive harvest, `RECRUIT`, `SPLIT`, transfers, or loot) that exceeds $\text{soldiers} \times 50$ automatically drops **only the incoming excess** proportionally across the incoming resource types, preserving existing stockpiles.
 
 ## 4. Protocol Expression Parser
@@ -51,6 +51,6 @@ At the end of Phase 7, the engine emits a per-player state payload containing:
 * **Fog-of-War Vision:** For every square within Manhattan distance 2 of an own regiment (distance 1 unblocked, straight distance 2 unblocked, and diagonal distance 2 **only if both 2-step orthogonal paths are unblocked**): exact numeric `supply` and non-own uniform aggregates formatted as:
   `"(2,3): { 'Crimson/Khaki': { soldiers: 18, last_actions: ['RECOVER', 'RECRUIT'] }, 'Navy/Charcoal': { soldiers: 7, last_actions: ['BREACH_WALL'] } }"`
 * **Own Regiment Telemetry:** Full state for each own regiment plus a precomputed **`grain_turns_remaining`** helper field (based on current `soldiers * ration`) to reduce arithmetic mistakes.
-* **Public Leaderboard:** `Campaign Score` (`kills + 10 * capitalsCaptured`), `kills`, `capitalsCaptured`, live projected `rank`, and `advancing` status by commander name (only `#1` projected to advance while 3+ players are alive; Top 2 when $\le 2$ survive—never revealing uniforms or exact enemy soldier/resource counts).
+* **Public Leaderboard:** `Campaign Score` (`kills`), `kills`, `capitalsCaptured`, live projected `rank`, and `advancing` status by commander name (only `#1` projected to advance while 3+ players are alive; Top 2 when $\le 2$ survive—never revealing uniforms or exact enemy soldier/resource counts).
 * **Combat Receipts:** Participating uniforms, triggered protocol tiers, per-round tactical rolls, per-regiment kill counts, casualties, retreats, strength drains, and loot payouts.
 * **Communications & Synced Protocols:** Delivered Telegraphs, public Dispatches, and the player's current `protocols` library (silently reflecting any `PATCH_PROTOCOL` version/formula updates).

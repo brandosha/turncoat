@@ -23,7 +23,7 @@ export const BASE_HARVEST_YIELD = 8;
 export const INVENTORY_CAPACITY_PER_SOLDIER = 50;
 export const WALL_MAX_HP = 50;
 export const WALL_ACTIVE_HP = 25;
-export const WALL_STONE_PER_HP = 2;
+export const WALL_STONE_PER_HP = 1;
 export const WALL_MASS_MULTIPLIER = 2.4;
 export const RECRUIT_GOLD_COST = 15;
 export const STARTING_GOLD = 75;
@@ -37,7 +37,6 @@ export const PATCH_PROTOCOL_WOOL = 20;
 export const MAX_PROTOCOL_OPS_PER_TIER = 8;
 export const MAX_LOADOUT_OPS_PER_TIER = 16;
 export const COMBAT_SAFETY_MAX_ROUNDS = 50;
-export const CAPITAL_CAPTURE_BONUS = 10;
 export const CAPITAL_SIEGE_DAYS = 3;
 export const LETHALITY_K = 0.30;
 export const STARVATION_DESERTION_RATE = 0.15;
@@ -99,6 +98,7 @@ export interface Tile {
   maxSupply: number;
   isCentralDepot: boolean;
   capitalOwner?: string;
+  capitalController?: string;
   capitalCaptured?: boolean;
   capitalSiegeDays?: number;
   capitalSiegeAttacker?: string;
@@ -659,7 +659,7 @@ export function createInitialState(seed: number, rawRoster: unknown): GameState 
       const centralTerrain = centralTiles.get(index);
       const isCapital = capitalTiles.has(index);
       const terrain = isCapital ? "Capital" : centralTerrain ?? ordinaryTerrains[ordinaryIndex++]!;
-      const supply = isCapital ? 0 : centralTerrain === "Field" ? 1000 : centralTerrain ? 600 : 400;
+      const supply = isCapital ? 0 : centralTerrain === "Field" ? 500 : centralTerrain ? 300 : 200;
       board.push({ x, y, terrain, supply, maxSupply: supply, isCentralDepot: centralTerrain !== undefined });
     }
   }
@@ -698,6 +698,7 @@ export function createInitialState(seed: number, rawRoster: unknown): GameState 
 
     const spawnTile = board[tileIndex(spawn.x, spawn.y)]!;
     spawnTile.capitalOwner = cfg.id;
+    spawnTile.capitalController = cfg.id;
     spawnTile.capitalCaptured = false;
     spawnTile.capitalSiegeDays = 0;
 

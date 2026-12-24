@@ -1,7 +1,6 @@
 import { checkEliminations, resolveCombatSquare } from "./combat.js";
 import {
   BASE_HARVEST_YIELD,
-  CAPITAL_CAPTURE_BONUS,
   CAPITAL_SIEGE_DAYS,
   DRAFT_PROTOCOL_GOLD,
   DRAFT_PROTOCOL_WOOL,
@@ -501,7 +500,10 @@ export function resolveTurn(
     const mass = Math.max(1, Math.floor(reg.soldiers * WALL_MASS_MULTIPLIER * strMult(reg.strength)));
     const needed = Math.max(0, WALL_MAX_HP - wall.hp);
     const affordable = Math.floor(spendingStock.get(reg.id)!.stone / WALL_STONE_PER_HP);
-    const added = Math.min(mass, needed, affordable);
+    const capacity = wall.hp === 0 && affordable >= WALL_ACTIVE_HP
+      ? Math.max(mass, WALL_ACTIVE_HP)
+      : mass;
+    const added = Math.min(capacity, needed, affordable);
     const rekeyed = wall.hp > 0 && (wall.trimKey !== reg.uniform.trim || wall.owner !== reg.owner);
     if (added > 0 || rekeyed) {
       spend(reg, "stone", added * WALL_STONE_PER_HP);
@@ -614,12 +616,20 @@ export function resolveTurn(
 
   // Evaluate siege control after all combat, before Phase 5 actions and upkeep.
   for (const tile of state.board) {
-    if (!tile.capitalOwner || tile.capitalCaptured) continue;
+    if (!tile.capitalOwner) continue;
     const regsHere = Object.values(state.regiments).filter(
       r => r.soldiers > 0 && r.x === tile.x && r.y === tile.y,
     );
     const ownerPresent = regsHere.some(r => r.owner === tile.capitalOwner);
-    if (ownerPresent || regsHere.length === 0) {
+    if (ownerPresent && tile.capitalCaptured) {
+      tile.capitalController = tile.capitalOwner;
+      tile.capitalCaptured = false;
+      emit("phase4", "capital_reclaimed", {
+        coord: { x: tile.x, y: tile.y },
+        capitalOwner: tile.capitalOwner,
+      });
+    }
+    if (ownerPresent || regsHere.length === 0 || regsHere.some(r => r.owner === tile.capitalController)) {
       tile.capitalSiegeDays = 0;
       delete tile.capitalSiegeAttacker;
       continue;
@@ -659,12 +669,14 @@ export function resolveTurn(
       continue;
     }
     tile.capitalCaptured = true;
+    tile.capitalController = attacker;
+    tile.capitalSiegeDays = 0;
+    delete tile.capitalSiegeAttacker;
     state.players[attacker]!.capitalsCaptured += 1;
     emit("phase4", "capital_captured", {
       coord: { x: tile.x, y: tile.y },
       capitalOwner: tile.capitalOwner,
       capturedBy: attacker,
-      bonus: CAPITAL_CAPTURE_BONUS,
     });
   }
 
@@ -694,6 +706,10 @@ export function resolveTurn(
         const tile = getTile(state, reg.x, reg.y);
         if (!tile.capitalOwner) {
           emit("phase5", "recruit_rejected", { regimentId: reg.id, reason: "not_on_capital" });
+          break;
+        }
+        if ((tile.capitalController ?? tile.capitalOwner) !== reg.owner) {
+          emit("phase5", "recruit_rejected", { regimentId: reg.id, reason: "capital_not_controlled" });
           break;
         }
         const count = Math.min(order.count, RECRUIT_MAX_PER_TURN);
@@ -824,7 +840,7 @@ export function resolveTurn(
       reg,
       gain: Math.min(
         tile.supply,
-        Math.floor(reg.soldiers * BASE_HARVEST_YIELD * 0.5 * strMult(reg.strength) * (tile.supply / tile.maxSupply)),
+        Math.floor(reg.soldiers * BASE_HARVEST_YIELD * strMult(reg.strength) * (tile.supply / tile.maxSupply)),
       ),
     }));
     const totalRaw = rawGains.reduce((s, g) => s + g.gain, 0);
@@ -914,7 +930,7 @@ export function computeFinalRankings(state: GameState, rng: Rng): PlayerRanking[
     const survivingSoldiers = regs.reduce((s, r) => s + r.soldiers, 0);
     const carriedResources = regs.reduce((s, r) => s + totalInventory(r.inventory), 0);
     const caps = p.capitalsCaptured ?? 0;
-    const score = p.kills + caps * CAPITAL_CAPTURE_BONUS;
+    const score = p.kills;
     return {
       playerId: p.id,
       name: p.name,

@@ -459,9 +459,9 @@
 
           let capHtml = "";
           if (t.capitalOwner) {
-            const p = st.players?.[t.capitalOwner];
+            const p = st.players?.[t.capitalController ?? t.capitalOwner];
             const c = colorStyle(p?.color);
-            capHtml = `<span class="cap-badge ${t.capitalCaptured ? "captured" : ""}" style="border-left:3px solid ${c.border}" title="Capital of ${esc(t.capitalOwner)} (${capitalStatus(t)})">★${esc(t.capitalOwner.slice(0,2).toUpperCase())}${!t.capitalCaptured && t.capitalSiegeDays ? ` · ${t.capitalSiegeDays}d` : ""}</span>`;
+            capHtml = `<span class="cap-badge ${t.capitalCaptured ? "captured" : ""}" style="border-left:3px solid ${c.border}" title="Capital of ${esc(t.capitalOwner)} (${capitalStatus(t)})">★${esc(t.capitalOwner.slice(0,2).toUpperCase())}${(!t.capitalCaptured || t.capitalController) && t.capitalSiegeDays ? ` · ${t.capitalSiegeDays}d` : ""}</span>`;
           } else if (t.isCentralDepot) {
             capHtml = `<span class="cap-badge" style="color:var(--accent)">◆</span>`;
           }
@@ -553,7 +553,8 @@
           .filter((r) => r.owner === p.id)
           .reduce((sum, r) => sum + (r.soldiers || 0), 0);
         const caps = p.capitalsCaptured ?? 0;
-        const score = (p.kills ?? 0) + 10 * caps;
+        const bonus = st.board.some(tile => tile.capitalController) ? 0 : 10;
+        const score = (p.kills ?? 0) + bonus * caps;
         return { ...p, troops, caps, score };
       });
       rows.sort((a, b) => {
@@ -626,6 +627,10 @@
     }
 
     function capitalStatus(tile) {
+      if (tile.capitalController) {
+        const siege = tile.capitalSiegeDays ? ` · Siege day ${tile.capitalSiegeDays}` : "";
+        return `Controlled by ${esc(tile.capitalController)}${siege}`;
+      }
       if (tile.capitalCaptured) return "Captured";
       return tile.capitalSiegeDays ? `Siege day ${tile.capitalSiegeDays}` : "Uncaptured";
     }
@@ -634,7 +639,8 @@
       const d = e.data || {};
       if (e.type === "mobilize") return `${d.regimentId}: (${d.from?.x},${d.from?.y}) → (${d.to?.x},${d.to?.y})`;
       if (e.type === "harvest") return `${d.regimentId} harvested ${d.stored} ${d.resource} at (${d.coord?.x},${d.coord?.y})`;
-      if (e.type === "capital_captured") return `${d.capturedBy} captured ${d.capitalOwner}'s Capital at (${d.coord?.x},${d.coord?.y}) (+${d.bonus} Score)`;
+      if (e.type === "capital_captured") return `${d.capturedBy} captured ${d.capitalOwner}'s Capital at (${d.coord?.x},${d.coord?.y})${d.bonus ? ` (+${d.bonus} Score)` : ""}`;
+      if (e.type === "capital_reclaimed") return `${d.capitalOwner} reclaimed their Capital at (${d.coord?.x},${d.coord?.y})`;
       if (e.type === "capital_siege") return `${d.attacker} besieged ${d.capitalOwner}'s Capital at (${d.coord?.x},${d.coord?.y}) · Day ${d.siegeDays}/${d.requiredDays}`;
       if (e.type === "starvation") return `${d.regimentId} starved (strength → ${d.strength})`;
       if (e.type === "starvation_desertion") return `${d.regimentId} lost ${d.deserted} deserters (${d.remaining} left)`;

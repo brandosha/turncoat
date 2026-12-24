@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
-  CAPITAL_CAPTURE_BONUS,
   CAPITAL_SIEGE_DAYS,
   DIRECTIONS,
   MAX_DAYS,
@@ -85,6 +84,7 @@ export interface PlayerSnapshot {
     terrain: TerrainType;
     isCentralDepot: boolean;
     capitalOwner?: string;
+    capitalController?: string;
     capitalCaptured?: boolean;
     capitalSiegeDays?: number;
     coarseSupply: "Full" | "High" | "Med" | "Low" | "Empty";
@@ -210,7 +210,7 @@ export function buildPlayerSnapshot(
     const survivingSoldiers = regs.reduce((s, r) => s + r.soldiers, 0);
     const carriedResources = regs.reduce((s, r) => s + totalInventory(r.inventory), 0);
     const caps = p.capitalsCaptured ?? 0;
-    const score = p.kills + caps * CAPITAL_CAPTURE_BONUS;
+    const score = p.kills;
     return {
       playerId: p.id,
       name: p.name,
@@ -283,6 +283,7 @@ export function buildPlayerSnapshot(
       isCentralDepot: t.isCentralDepot,
       ...(t.capitalOwner !== undefined ? {
         capitalOwner: t.capitalOwner,
+        capitalController: t.capitalController ?? t.capitalOwner,
         capitalCaptured: Boolean(t.capitalCaptured),
         capitalSiegeDays: t.capitalSiegeDays ?? 0,
       } : {}),
@@ -317,20 +318,20 @@ export function buildTurnPrompt(state: GameState, playerId: string, snapshot: Pl
     "# Turncoat — Turn-Based Strategy Board Game (Daily Turn Briefing)",
     "",
     "You are playing **Turncoat**, a fictional 6-player turn-based strategy board game (in the tradition of *Diplomacy* and *Risk*) set on a 6x6 grid of resource tiles.",
-    `Endgame Shot Clock & Capitals: If the field drops to **2 or fewer survivors**, the campaign ends immediately and **both survivors advance**. If **3+ players** are still alive at the end of Day 30, **ONLY Rank #1 advances**. Capitals are barren and are the only squares where you can recruit (own, ally-shared, or captured). Separate Mines produce gold. Hold an enemy Capital at the end of combat for **${CAPITAL_SIEGE_DAYS} consecutive days** to earn its one-time **+${CAPITAL_CAPTURE_BONUS} Campaign Score**. The original owner must be absent, and the same attacker must have the most soldiers each day. An incumbent retains control on a tie. A vacant square or returning defender clears the siege. A different attacker starts at day one. Siege progress is public. The original owner's surviving regiments stay in play after capture. Combat runs until one side remains, retreats, or stands down (no 5-round cap).`,
+    `Endgame Shot Clock & Capitals: If the field drops to **2 or fewer survivors**, the campaign ends immediately and **both survivors advance**. If **3+ players** are still alive at the end of Day 30, **ONLY Rank #1 advances**. Campaign score equals enemy soldiers killed. Captures give no points. Only the capitalController can recruit at a barren Capital. Separate Mines produce gold. To take control, lead in soldiers after combat for **${CAPITAL_SIEGE_DAYS} consecutive days** with both the original owner and controller absent. The leading attacker retains progress on a tie. A different attacker starts at day one. An empty square resets siege progress but preserves control. A surviving controller cancels the siege. The original owner immediately reclaims the Capital by being present after combat. Control changes before recruitment, including on capture day. Control and siege progress are public. Combat runs until one side remains, retreats, or stands down (no 5-round cap).`,
     "Each day starts a fresh session with your previous `private_thought` (Commander's Log) attached as your memory. Keep it candid for the audience, and always carry forward your **multi-turn plan**—active deals, promised coordinates, protocol traps, suspicions, and grudges you need to remember tomorrow.",
     "Grid orientation: `(0,0)` is Northwest (top-left). `N = (x, y-1)`, `S = (x, y+1)`, `E = (x+1, y)`, `W = (x-1, y)`.",
     "",
     "## Action Quick Reference (up to 1 main action per regiment; optional `ration`: 1..3, `accept_from`: [\"Coat/Trim\"])",
     "Orders spend only the stock a regiment carried at the start of the day, minus anything it sends, spends, or loses. Deliveries, loot, and harvest can feed troops today and fund orders tomorrow.",
-    "After actions and combat, each regiment automatically harvests at half yield from its ending square, just before grain upkeep. Attacking, being targeted, or attempting retreat cancels that regiment's harvest.",
+    "After actions and combat, each regiment automatically harvests at full yield from its ending square, just before grain upkeep. Attacking, being targeted, or attempting retreat cancels that regiment's harvest.",
     "Submit optional `transfers` separately from `orders`. Each regiment can send once before movement, using only its starting stock. For each transfer use `{ regiment_id, target_regiment_id | target_uniform, target_coord?: {x, y}, soldiers?, resources? }`. Use the recipient's uniform and square for cross-player shipments; omit the square for a recipient on your tile. Resources can cross one passable edge using the sender's Trim. Troops must share a tile. Sending all soldiers by own regiment ID merges the donor and its remaining cargo into the recipient, canceling the donor's main order.",
     "To accept a cross-player transfer, list the sender's uniform in the recipient's `accept_from` order. Protocols are evaluated separately if combat is triggered. Incoming stock cannot be forwarded on the same day.",
     "- `RECOVER`",
     "- `MOBILIZE`: `{ dir: \"N\"|\"S\"|\"E\"|\"W\"|\"stay\" }`",
-    "- `BUILD_WALL`: `{ edge: \"N\"|\"S\"|\"E\"|\"W\" }` (directional Trim-keyed gate; rekey your wall, or claim another wall only on an uncontested square, even at full HP). Other commanders' gate keys are hidden.",
+    "- `BUILD_WALL`: `{ edge: \"N\"|\"S\"|\"E\"|\"W\" }` (1 Stone/HP, max 50 HP. A new wall built with at least 25 spendable Stone activates in one action even for scouts. Repairs scale with regiment size and strength. Movement precedes building. Directional Trim-keyed gate; rekey your wall, or claim another wall only on an uncontested square, even at full HP). Other commanders' gate keys are hidden.",
     "- `BREACH_WALL`: `{ edge: \"N\"|\"S\"|\"E\"|\"W\", side?: \"facing\"|\"own\" }` (defaults to opposing wall facing you)",
-    `- \`RECRUIT\`: \`{ count: 1..10 }\` (${RECRUIT_GOLD_COST} Gold/soldier; **must stand on a Capital**)`,
+    `- \`RECRUIT\`: \`{ count: 1..10 }\` (${RECRUIT_GOLD_COST} Gold/soldier; **must stand on a Capital you control after combat**)`,
     "- `SPLIT`: `{ soldiers: >=1, resources?: { stone, gold, grain, wool } }` (Free; max 4 regiments)",
     "- `DRAFT_PROTOCOL`: `{ name, tiers: { retreat?, stand_down?, focus?, attack? } }` (40 Wool)",
     "- `PATCH_PROTOCOL`: `{ protocol_id, tiers: { ... } }` (20 Wool, author-only)",
@@ -338,6 +339,12 @@ export function buildTurnPrompt(state: GameState, playerId: string, snapshot: Pl
     "- `adopt_protocol`: `{ protocol_ids: [...], fixed_versions?: [{ protocol_id, version }] }`. Applies after transfers and before movement. Fixed versions lock the clauses you saw at the start of the turn (or keep an existing fixed copy); other entries follow live patches.",
     "- `change_uniform`: `{ coat, trim }`. Applies after combat and before other Phase 5 actions for 2 Wool per surviving soldier per changed component. Movement and combat use the old uniform.",
     "Starter v3 stands down to $SELF, $ALLY, or $DECOY, focuses on $ENEMY, and attacks any remaining target.",
+    "## Custom protocol examples",
+    'Draft just one rule with DRAFT_PROTOCOL. On a later day, equip it alongside Starter using adopt_protocol: {"protocol_ids":["proto_starter","<new protocol ID>"]}. Rules within each tier combine with OR.',
+    '- Save scouts when an opponent has at least twice their numbers: {"name":"Scout escape","tiers":{"retreat":"soldiers >= my_soldiers * 2"}}',
+    '- Break off after losing 40% of your soldiers in this battle: {"name":"Cut losses","tiers":{"retreat":"my_loss_pct >= 40"}}',
+    `- Allow another uniform through while keeping $ALLY available: {"name":"Crimson passage","tiers":{"stand_down":"uniform IS 'Crimson/Crimson'"}}`,
+    "Retreat can cost you a siege. For safe passage, both sides must stand down to each other. A disguise can match a trusted uniform.",
     "",
     "## Your Character Persona",
     player.profile,

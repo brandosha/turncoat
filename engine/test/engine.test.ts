@@ -19,7 +19,7 @@ function emptySub(thought = "Holding steady."): TurnSubmission {
 }
 
 describe("8-phase concurrent turn engine", () => {
-  it("harvests the destination at half yield and feeds troops that evening", () => {
+  it("harvests the destination at full yield and feeds troops that evening", () => {
     const state = createInitialState(42, TEST_ROSTER);
     const clara = state.regiments.clara_reg_1!;
     clara.x = 2; clara.y = 2;
@@ -44,11 +44,11 @@ describe("8-phase concurrent turn engine", () => {
 
     const transferIndex = events.findIndex(e => e.type === "transfer");
     assert.ok(transferIndex >= 0 && transferIndex < events.findIndex(e => e.type === "mobilize"));
-    assert.equal(events.find(e => e.type === "harvest" && e.data.regimentId === recipient.id)?.data.stored, 50);
-    assert.equal(getTile(nextState, 3, 2).supply, 550);
-    assert.equal(getTile(nextState, 2, 2).supply, 950);
-    assert.equal(nextState.regiments[clara.id]!.inventory.grain, 40);
-    assert.equal(nextState.regiments[recipient.id]!.inventory.grain, 40);
+    assert.equal(events.find(e => e.type === "harvest" && e.data.regimentId === recipient.id)?.data.stored, 100);
+    assert.equal(getTile(nextState, 3, 2).supply, 500);
+    assert.equal(getTile(nextState, 2, 2).supply, 900);
+    assert.equal(nextState.regiments[clara.id]!.inventory.grain, 90);
+    assert.equal(nextState.regiments[recipient.id]!.inventory.grain, 90);
 
     const tooMuch = resolveTurn(state, {
       clara: { ...emptySub(), transfers: [
@@ -66,12 +66,12 @@ describe("8-phase concurrent turn engine", () => {
     assert.equal(capitals.length, 6);
     assert.ok(capitals.every(tile => tile.terrain === "Capital" && tile.supply === 0 && tile.maxSupply === 0));
     assert.ok(Object.values(state.regiments).every(reg => reg.inventory.gold === 75));
-    assert.ok(normal.every(tile => tile.supply === 400 && tile.maxSupply === 400));
+    assert.ok(normal.every(tile => tile.supply === 200 && tile.maxSupply === 200));
     for (const [terrain, count] of [["Mine", 6], ["Field", 8], ["Quarry", 6], ["Pasture", 6]] as const) {
       assert.equal(normal.filter(tile => tile.terrain === terrain).length, count);
     }
     assert.deepEqual(depots.map(tile => [tile.terrain, tile.supply, tile.maxSupply]).sort(), [
-      ["Field", 1000, 1000], ["Field", 1000, 1000], ["Mine", 600, 600], ["Pasture", 600, 600],
+      ["Field", 500, 500], ["Field", 500, 500], ["Mine", 300, 300], ["Pasture", 300, 300],
     ]);
     assert.deepEqual(state.board, createInitialState(42, TEST_ROSTER).board);
     assert.notDeepEqual(state.board, createInitialState(43, TEST_ROSTER).board);
@@ -562,7 +562,7 @@ describe("8-phase concurrent turn engine", () => {
     assert.ok(outSnap.visibleSquares.find(s => s.x === 2 && s.y === 2));
   });
 
-  it("allows recruiting during a siege and awards 10 points only after three days of control", () => {
+  it("limits recruitment to the controller and transfers access on capture day without awarding points", () => {
     const state = createInitialState(42, TEST_ROSTER);
     const clara = state.regiments.clara_reg_1!;
     const vance = state.regiments.vance_reg_1!;
@@ -579,7 +579,9 @@ describe("8-phase concurrent turn engine", () => {
     });
     assert.equal(day1.nextState.regiments[clara.id]!.soldiers, 10);
     assert.ok(day1.events.some(e => e.type === "recruit_rejected"));
-    assert.equal(day1.nextState.regiments[vance.id]!.soldiers, 13);
+    assert.equal(day1.nextState.regiments[vance.id]!.soldiers, 10);
+    assert.equal(day1.nextState.regiments[vance.id]!.inventory.gold, 100);
+    assert.ok(day1.events.some(e => e.type === "recruit_rejected" && e.data.reason === "capital_not_controlled"));
 
     const day2 = resolveTurn(day1.nextState, {});
     for (const [index, result] of [day1, day2].entries()) {
@@ -592,20 +594,41 @@ describe("8-phase concurrent turn engine", () => {
       assert.ok(result.events.some(e => e.type === "capital_siege" && e.data.siegeDays === index + 1));
     }
 
-    const day3 = resolveTurn(day2.nextState, {});
+    const day3 = resolveTurn(day2.nextState, {
+      vance: { ...emptySub(), orders: [{ regiment_id: vance.id, action: "RECRUIT", count: 3 }] },
+    });
+    assert.equal(day3.nextState.regiments[vance.id]!.soldiers, 13);
     assert.equal(getTile(day3.nextState, capital.x, capital.y).capitalCaptured, true);
     assert.ok(day3.events.some(e => e.type === "capital_captured" && e.data.capturedBy === "vance"));
     assert.equal(day3.nextState.players.clara!.alive, true);
     assert.ok(day3.nextState.regiments[clara.id]);
 
     const snapshot = buildPlayerSnapshot(day3.nextState, "clara");
-    assert.equal(snapshot.killLeaderboard[0]!.playerId, "vance");
-    assert.equal(snapshot.killLeaderboard[0]!.score, 10);
-    assert.equal(snapshot.killLeaderboard[0]!.capitalsCaptured, 1);
+    const leader = snapshot.killLeaderboard.find(row => row.playerId === "vance")!;
+    assert.equal(leader.score, 0);
+    assert.equal(leader.capitalsCaptured, 1);
+    assert.equal(snapshot.globalBoard.find(t => t.capitalOwner === "clara")!.capitalController, "vance");
 
-    const day4 = resolveTurn(day3.nextState, {});
-    assert.equal(day4.nextState.players.vance!.capitalsCaptured, 1);
-    assert.equal(day4.events.some(e => e.type === "capital_captured"), false);
+    const vacant = structuredClone(day3.nextState);
+    Object.assign(vacant.regiments[vance.id]!, { x: 3, y: 3 });
+    const day4 = resolveTurn(vacant, {});
+    assert.equal(getTile(day4.nextState, capital.x, capital.y).capitalController, "vance");
+
+    const rival = structuredClone(day4.nextState);
+    Object.assign(rival.regiments.orla_reg_1!, capital);
+    const day5 = resolveTurn(rival, {});
+    const day6 = resolveTurn(day5.nextState, {});
+    assert.equal(getTile(day6.nextState, capital.x, capital.y).capitalController, "vance");
+    const day7 = resolveTurn(day6.nextState, {});
+    assert.equal(getTile(day7.nextState, capital.x, capital.y).capitalController, "orla");
+
+    Object.assign(day4.nextState.regiments[clara.id]!, capital);
+    const reclaimed = resolveTurn(day4.nextState, {
+      clara: { ...emptySub(), orders: [{ regiment_id: clara.id, action: "RECRUIT", count: 1 }] },
+    });
+    assert.equal(getTile(reclaimed.nextState, capital.x, capital.y).capitalController, "clara");
+    assert.equal(reclaimed.nextState.regiments[clara.id]!.soldiers, 11);
+    assert.ok(reclaimed.events.some(e => e.type === "capital_reclaimed"));
   });
 
   it("resets a siege when the capital is empty or defended and starts a new count when control switches", () => {
@@ -636,7 +659,7 @@ describe("8-phase concurrent turn engine", () => {
 
     const contested = structuredClone(day2.nextState);
     Object.assign(contested.regiments.orla_reg_1!, capital);
-    assert.equal(siege(resolveTurn(contested, {})).capitalSiegeAttacker, "vance");
+    assert.equal(siege(resolveTurn(contested, {})).capitalController, "vance");
 
     contested.regiments.orla_reg_1!.soldiers += 1;
     const switchDay = resolveTurn(contested, {});
@@ -698,13 +721,46 @@ describe("8-phase concurrent turn engine", () => {
     assert.equal(Object.values(r4.nextState.regiments).filter(r => r.owner === "clara").length, 4);
   });
 
+  it("lets scouts activate a new gate for 25 stone while repairs and breaches scale with mass", () => {
+    const state = createInitialState(42, TEST_ROSTER);
+    const scout = state.regiments.orla_reg_1!;
+    scout.x = 2;
+    scout.y = 3;
+    scout.soldiers = 2;
+    scout.inventory.stone = 25;
+    const build = { regiment_id: scout.id, action: "BUILD_WALL", edge: "N" } as const;
+    const orders = { orla: { ...emptySub(), orders: [build] } };
+    const gate = resolveTurn(state, orders).nextState;
+    assert.equal(gate.walls["2,3:N"]!.hp, 25);
+    assert.equal(gate.walls["2,3:N"]!.active, true);
+    assert.equal(gate.regiments[scout.id]!.inventory.stone, 0);
+
+    const builder = gate.regiments[scout.id]!;
+    builder.inventory.stone = 50;
+    builder.strength = 10;
+    const repaired = resolveTurn(gate, orders).nextState;
+    assert.equal(repaired.walls["2,3:N"]!.hp, 31);
+    assert.equal(repaired.regiments[scout.id]!.inventory.stone, 44);
+
+    scout.inventory.stone = 24;
+    const partial = resolveTurn(state, orders).nextState;
+    assert.equal(partial.walls["2,3:N"]!.hp, 6);
+    assert.equal(partial.walls["2,3:N"]!.active, false);
+
+    const breached = resolveTurn(gate, {
+      orla: { ...emptySub(), orders: [{ ...build, action: "BREACH_WALL", side: "own" }] },
+    }).nextState;
+    assert.equal(breached.walls["2,3:N"]!.hp, 19);
+    assert.equal(breached.walls["2,3:N"]!.active, true);
+  });
+
   it("supports directional Trim-keyed walls, opposite-side dual walls, and BREACH_WALL side targeting", () => {
     const state = createInitialState(42, TEST_ROSTER);
     const orla = state.regiments["orla_reg_1"]!;
     const vance = state.regiments["vance_reg_1"]!;
     const ines = state.regiments["ines_reg_1"]!;
     orla.x = 2; orla.y = 3; orla.inventory.stone = 100;
-    vance.x = 2; vance.y = 2; vance.soldiers = 15; vance.inventory.stone = 60;
+    vance.x = 2; vance.y = 2; vance.soldiers = 15; vance.inventory.stone = 30;
     ines.x = 2; ines.y = 2; ines.uniform = { coat: "Ivory", trim: "Olive" }; // matching Orla's Trim!
 
     // Both Orla (N) and Vance (S) build opposing walls on the same shared edge
