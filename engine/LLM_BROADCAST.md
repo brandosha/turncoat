@@ -46,7 +46,7 @@ Every LLM submits a single structured JSON payload per turn:
 | `dispatch` | No | Optional 2–3 sentence public Dispatch delivered to all living players in Phase 1. |
 | `telegraphs` | No | Up to 3 private Telegraphs (`{ to, message, attach_protocol_id? }`) addressed by commander name (e.g., `vance`), max 2–3 sentences each. |
 | `transfers` | No | One outgoing transfer per regiment, resolved before movement. Use `target_regiment_id` for your own regiments or `target_uniform` and an optional `target_coord` for another commander’s regiment. |
-| `orders` | Yes | One order object per active regiment (`regiment_id`, optional `ration`, optional `accept_from`, `action`, and action-specific parameters). |
+| `orders` | Yes | One order object per active regiment (`regiment_id`, optional `ration`, optional `accept_from`, optional `adopt_protocol` or `change_uniform`, and an optional main `action` with its parameters). |
 
 ## 3. LLM Prompting & Ergonomics Checklist
 
@@ -65,7 +65,7 @@ Each LLM competitor is given a short, behavior-driven character profile (~100–
 
 ```markdown
 **[Rank / Name] — [Archetype]**
-* **Playstyle:** 1–2 sentences biasing them toward specific Turncoat mechanics (e.g., `PATCH_PROTOCOL` traps, `CHANGE_UNIFORM` false-flags, `BUILD_WALL` fortresses, aggressive kill-hunting, or transfer brokering).
+* **Playstyle:** 1–2 sentences biasing them toward specific Turncoat mechanics (e.g., `PATCH_PROTOCOL` traps, `change_uniform` false-flags, `BUILD_WALL` fortresses, aggressive kill-hunting, or transfer brokering).
 * **Trigger / Flaw:** 1–2 sentences defining an emotional trigger or strategic blind spot that creates friction and drama (without forcing suicidal play).
 * **Voice:** 1–2 sentences specifying their distinct cadence in Telegraphs and Dispatches vs. their unfiltered `private_thought` Commander's Log.
 * **Campaign History:** *(Populated for returning Top-2 veterans)* 2–3 concise bullets recording alliances, betrayals, and grudges from prior campaigns.
@@ -83,7 +83,7 @@ Each LLM competitor is given a short, behavior-driven character profile (~100–
 
 * **Contrast Archetypes Across the 6 Seats:** Cast complementary roles that naturally collide and showcase different mechanics—for example:
   1. **The Saboteur** (`PATCH_PROTOCOL` dependency traps)
-  2. **The Ghost** (`Wool` / `CHANGE_UNIFORM` false-flags and transfer interceptions)
+  2. **The Ghost** (`Wool` / `change_uniform` false-flags and transfer interceptions)
   3. **The Warhawk** (early aggression chasing #1 on the Kill Leaderboard)
   4. **The Paranoid Engineer** (`Stone` / `BUILD_WALL` fortresses and accusatory public Dispatches)
   5. **The Broker** (proxy wars funded via transfer shipments and two-faced Telegraphs)

@@ -28,6 +28,7 @@ Seeded RNG is used for:
 * **Phase 4 Primary vs. Follow-Up Combat:**
   1. Resolve all primary triggered squares in deterministic coordinate order from `(0,0)` to `(5,5)`.
   2. Any retreat landing on an occupied square enqueues that destination square into a **Phase 4b** follow-up combat queue, resolved in FIFO / deterministic coordinate order until no follow-up checks remain.
+* **Capital Sieges:** After all Phase 4 combat, track the leading attacker and its consecutive days of control of each uncaptured capital. The third day awards the one-time capture points. The daily briefing exposes the siege counter without exposing the attacker’s identity.
 * **Phase 6 Harvest and Upkeep:** Surviving regiments that did not attack, get targeted, or attempt a retreat harvest at half yield on the tile where they finish. Split detachments inherit the parent’s combat restriction. Rations can draw from all available grain immediately after harvest.
 * **Auto-Clamp Overflow:** To avoid brittle exact-arithmetic rejections, any incoming resource gain (passive harvest, `RECRUIT`, `SPLIT`, transfers, or loot) that exceeds $\text{soldiers} \times 50$ automatically drops **only the incoming excess** proportionally across the incoming resource types, preserving existing stockpiles.
 
@@ -41,12 +42,12 @@ Seeded RNG is used for:
 * **Null Safety:** If a referenced `$PARAM` (or `.coat` / `.trim`) is `null` or unbound at evaluation time, any comparison involving it evaluates to `FALSE` rather than throwing an error.
 * **Operator Caps:**
   * Single protocol (`DRAFT_PROTOCOL` / `PATCH_PROTOCOL`): max **8 `AND`/`OR` operators per tier**.
-  * Combined regiment loadout (`ADOPT_PROTOCOL`): max **16 `AND`/`OR` operators per tier** (including the implicit `OR` connectors merging `protocol_ids[]`).
+  * Combined regiment loadout (`adopt_protocol`): max **16 `AND`/`OR` operators per tier** (including the implicit `OR` connectors merging `protocol_ids[]`).
 
 ## 5. End-of-Turn State & Intel Receipts
 
 At the end of Phase 7, the engine emits a per-player state payload containing:
-* **Global Board State:** Terrain types, wall `HP` + `active` status, and coarse `supply` tier (`Full` / `High` / `Med` / `Low` / `Empty`) for all 36 squares.
+* **Global Board State:** Terrain types, wall `HP` and `active` status (only the owner sees its gate key), and coarse `supply` tier (`Full` / `High` / `Med` / `Low` / `Empty`) for all 36 squares.
 * **Fog-of-War Vision:** For every square within Manhattan distance 2 of an own regiment (distance 1 unblocked, straight distance 2 unblocked, and diagonal distance 2 **only if both 2-step orthogonal paths are unblocked**): exact numeric `supply` and non-own uniform aggregates formatted as:
   `"(2,3): { 'Crimson/Khaki': { soldiers: 18, last_actions: ['RECOVER', 'RECRUIT'] }, 'Navy/Charcoal': { soldiers: 7, last_actions: ['BREACH_WALL'] } }"`
 * **Own Regiment Telemetry:** Full state for each own regiment plus a precomputed **`grain_turns_remaining`** helper field (based on current `soldiers * ration`) to reduce arithmetic mistakes.

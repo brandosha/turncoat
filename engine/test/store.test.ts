@@ -13,7 +13,7 @@ const ROSTER: CommanderConfig[] = [
 ];
 
 describe("SQLite Store & deterministic verify-replay", () => {
-  it("replays the transition from manual harvesting to automatic harvesting and Starter v2", () => {
+  it("replays the transition from manual harvesting to automatic harvesting and the latest Starter", () => {
     const store = new Store(":memory:");
     try {
       store.init("upgrade", 42, ROSTER, "r_5bbc707dc89fff5c");
@@ -24,7 +24,7 @@ describe("SQLite Store & deterministic verify-replay", () => {
         orders: [{ regiment_id: "clara_reg_1", action: "HARVEST" }],
       }), "manual").valid, true);
       store.advance("upgrade", true);
-      assert.equal(store.snapshot("upgrade", "clara").protocols[0]?.version, 2);
+      assert.equal(store.snapshot("upgrade", "clara").protocols[0]?.version, 3);
       store.advance("upgrade", true);
       assert.equal(store.verifyReplay("upgrade").matched, true);
     } finally {

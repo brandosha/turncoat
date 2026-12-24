@@ -29,15 +29,16 @@ export const RECRUIT_GOLD_COST = 15;
 export const STARTING_GOLD = 75;
 export const RECRUIT_MAX_PER_TURN = 10;
 export const SPLIT_GOLD_COST = 0;
-export const UNIFORM_WOOL_PER_COMPONENT = 5;
-export const DRAFT_PROTOCOL_GOLD = 80;
+export const UNIFORM_WOOL_PER_COMPONENT = 2;
+export const DRAFT_PROTOCOL_GOLD = 0;
 export const DRAFT_PROTOCOL_WOOL = 40;
-export const PATCH_PROTOCOL_GOLD = 40;
+export const PATCH_PROTOCOL_GOLD = 0;
 export const PATCH_PROTOCOL_WOOL = 20;
 export const MAX_PROTOCOL_OPS_PER_TIER = 8;
 export const MAX_LOADOUT_OPS_PER_TIER = 16;
 export const COMBAT_SAFETY_MAX_ROUNDS = 50;
 export const CAPITAL_CAPTURE_BONUS = 10;
+export const CAPITAL_SIEGE_DAYS = 3;
 export const LETHALITY_K = 0.30;
 export const STARVATION_DESERTION_RATE = 0.15;
 export const MAX_TELEGRAPHS_PER_TURN = 3;
@@ -99,12 +100,15 @@ export interface Tile {
   isCentralDepot: boolean;
   capitalOwner?: string;
   capitalCaptured?: boolean;
+  capitalSiegeDays?: number;
+  capitalSiegeAttacker?: string;
 }
 
 export interface Wall {
   hp: number;
   active: boolean;
   trimKey: Color;
+  owner?: string;
 }
 
 export interface Regiment {
@@ -520,6 +524,14 @@ const BaseOrderFields = {
   regiment_id: z.string().min(1),
   ration: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
   accept_from: z.array(z.string()).optional(),
+  adopt_protocol: z.object({
+    protocol_ids: z.array(z.string().min(1)).min(1),
+    fixed_versions: z.array(z.object({
+      protocol_id: z.string().min(1),
+      version: z.number().int().positive(),
+    })).optional(),
+  }).optional(),
+  change_uniform: z.object({ coat: ColorSchema, trim: ColorSchema }).optional(),
 };
 
 const TransferOrderSchema = z.object({
@@ -546,18 +558,8 @@ export const RegimentOrderSchema = z.discriminatedUnion("action", [
   }),
   z.object({ ...BaseOrderFields, action: z.literal("RECOVER") }),
   z.object({ ...BaseOrderFields, action: z.literal("RECRUIT"), count: z.number().int().min(1).max(RECRUIT_MAX_PER_TURN) }),
-  z.object({ ...BaseOrderFields, action: z.literal("CHANGE_UNIFORM"), coat: ColorSchema, trim: ColorSchema }),
   z.object({ ...BaseOrderFields, action: z.literal("DRAFT_PROTOCOL"), name: z.string().min(1).max(64), tiers: ProtocolTiersSchema }),
   z.object({ ...BaseOrderFields, action: z.literal("PATCH_PROTOCOL"), protocol_id: z.string().min(1), tiers: ProtocolTiersSchema }),
-  z.object({
-    ...BaseOrderFields,
-    action: z.literal("ADOPT_PROTOCOL"),
-    protocol_ids: z.array(z.string().min(1)).min(1),
-    fixed_versions: z.array(z.object({
-      protocol_id: z.string().min(1),
-      version: z.number().int().positive(),
-    })).optional(),
-  }),
   z.object({
     ...BaseOrderFields,
     action: z.literal("SPLIT"),
@@ -566,6 +568,8 @@ export const RegimentOrderSchema = z.discriminatedUnion("action", [
   }),
 ]);
 export type RegimentOrder = z.infer<typeof RegimentOrderSchema>;
+// A regiment can submit settings even when it has no main action.
+const RegimentSettingsSchema = z.strictObject(BaseOrderFields);
 
 export const TurnSubmissionSchema = z.object({
   private_thought: z.string().min(1),
@@ -588,7 +592,7 @@ export const TurnSubmissionSchema = z.object({
     )
     .max(MAX_TELEGRAPHS_PER_TURN)
     .optional(),
-  orders: z.array(RegimentOrderSchema),
+  orders: z.array(z.union([RegimentOrderSchema, RegimentSettingsSchema])),
   transfers: z.array(TransferOrderSchema).optional(),
 });
 export type TurnSubmission = z.infer<typeof TurnSubmissionSchema>;
@@ -617,11 +621,11 @@ export const STARTER_PROTOCOL: Readonly<Protocol> = {
   id: STARTER_PROTOCOL_ID,
   name: "Starter Protocol",
   author: "system",
-  version: 2,
+  version: 3,
   retreat: "",
-  stand_down: "uniform IS $SELF OR uniform IS $ALLY",
+  stand_down: "uniform IS $SELF OR uniform IS $ALLY OR uniform IS $DECOY",
   focus: "uniform IS $ENEMY",
-  attack: "uniform IS NOT $SELF",
+  attack: "TRUE",
 };
 
 export function getLibraryProtocol(state: GameState, id: string): Protocol | undefined {
@@ -695,6 +699,7 @@ export function createInitialState(seed: number, rawRoster: unknown): GameState 
     const spawnTile = board[tileIndex(spawn.x, spawn.y)]!;
     spawnTile.capitalOwner = cfg.id;
     spawnTile.capitalCaptured = false;
+    spawnTile.capitalSiegeDays = 0;
 
     const regId = `${cfg.id}_reg_1`;
     regiments[regId] = {

@@ -221,7 +221,7 @@ describe("8-phase concurrent turn engine", () => {
     const merged = nextState.regiments[receiver.id]!;
     assert.equal(nextState.regiments[donor.id], undefined);
     assert.deepEqual([merged.x, merged.y, merged.soldiers, merged.strength], [3, 2, 14, 7]);
-    assert.deepEqual(merged.inventory, { stone: 52, gold: 82, grain: 81, wool: 43 });
+    assert.deepEqual(merged.inventory, { stone: 52, gold: 82, grain: 81, wool: 55 });
     assert.deepEqual(merged.uniform, receiver.uniform);
     assert.deepEqual(merged.protocolIds, receiver.protocolIds);
     assert.ok(events.some(e => e.type === "transfer" && e.data.merged === true));
@@ -352,7 +352,7 @@ describe("8-phase concurrent turn engine", () => {
     const state = createInitialState(42, TEST_ROSTER);
     const clara = state.regiments["clara_reg_1"]!;
     const vance = state.regiments["vance_reg_1"]!;
-    clara.inventory.gold = 200;
+    clara.inventory.gold = 0;
     clara.inventory.wool = 100;
 
     // Day 1: Clara drafts protocol
@@ -369,6 +369,8 @@ describe("8-phase concurrent turn engine", () => {
     });
     const protoId = t1.nextState.players["clara"]!.knownProtocolIds.find(id => id !== "proto_starter")!;
     assert.ok(protoId);
+    assert.equal(t1.nextState.regiments[clara.id]!.inventory.gold, 0);
+    assert.equal(t1.nextState.regiments[clara.id]!.inventory.wool, 60);
 
     // Day 2: Clara telegraphs protocol to Vance
     const t2 = resolveTurn(t1.nextState, {
@@ -385,7 +387,7 @@ describe("8-phase concurrent turn engine", () => {
     const t3 = resolveTurn(t2.nextState, {
       vance: {
         private_thought: "Adopting Clara's protocol",
-        orders: [{ regiment_id: "vance_reg_1", action: "ADOPT_PROTOCOL", protocol_ids: [protoId] }],
+        orders: [{ regiment_id: "vance_reg_1", adopt_protocol: { protocol_ids: [protoId] } }],
       },
       clara: {
         private_thought: "Slipping backdoor into coalition protocol",
@@ -398,11 +400,17 @@ describe("8-phase concurrent turn engine", () => {
       },
       dax: {
         ...emptySub(),
-        orders: [{ regiment_id: "dax_reg_1", action: "ADOPT_PROTOCOL", protocol_ids: [protoId], fixed_versions: [{ protocol_id: protoId, version: 1 }] }],
+        orders: [{
+          regiment_id: "dax_reg_1",
+          adopt_protocol: { protocol_ids: [protoId], fixed_versions: [{ protocol_id: protoId, version: 1 }] },
+        }],
       },
     });
 
     assert.equal(t3.nextState.protocols[protoId]!.version, 2);
+    assert.equal(t3.nextState.regiments[clara.id]!.inventory.gold, 0);
+    assert.equal(t3.nextState.regiments[clara.id]!.inventory.wool, 40);
+    assert.equal(t3.nextState.lastTurnActions[vance.id], undefined);
     // Vance's snapshot shows the patched protocol in his library silently
     const vanceSnap = buildPlayerSnapshot(t3.nextState, "vance");
     const synced = vanceSnap.protocols.find(p => p.id === protoId)!;
@@ -418,6 +426,80 @@ describe("8-phase concurrent turn engine", () => {
     assert.equal(isMutualStandDown(t3.nextState, author, dax, Rng.fromSeed(1)), false);
     t3.nextState.players.dax!.params.$ALLY = { ...author.uniform };
     assert.equal(isMutualStandDown(t3.nextState, author, dax, Rng.fromSeed(1)), true);
+  });
+
+  it("equips a side-order protocol before a regiment moves into combat", () => {
+    const state = createInitialState(42, TEST_ROSTER);
+    const clara = state.regiments.clara_reg_1!;
+    const vance = state.regiments.vance_reg_1!;
+    clara.x = 2; clara.y = 2;
+    vance.x = 3; vance.y = 2;
+    state.protocols.peace = {
+      id: "peace", name: "Peace", author: "clara", version: 1,
+      retreat: "", stand_down: "TRUE", focus: "", attack: "",
+    };
+    state.players.clara!.knownProtocolIds.push("peace");
+    const { nextState, events } = resolveTurn(state, {
+      clara: { ...emptySub(), orders: [{
+        regiment_id: clara.id, action: "MOBILIZE", dir: "E", adopt_protocol: { protocol_ids: ["peace"] },
+      }] },
+      vance: { ...emptySub(), params: { $ALLY: { ...clara.uniform } } },
+    });
+    assert.equal(events.find(event => event.type === "adopt_protocol")?.phase, "phase1c");
+    assert.equal(nextState.regiments[clara.id]?.x, 3);
+    assert.equal(nextState.regiments[clara.id]?.strength, 9);
+    assert.equal(nextState.lastTurnActions[clara.id], "MOBILIZE");
+    assert.deepEqual(nextState.lastTurnCombatReceipts[0]?.rounds[0]?.actions.map(action => action.tier), [
+      "STAND_DOWN", "STAND_DOWN",
+    ]);
+  });
+
+  it("changes uniform after movement without exposing a separate action", () => {
+    const state = createInitialState(42, TEST_ROSTER);
+    const clara = state.regiments.clara_reg_1!;
+    clara.x = 2; clara.y = 2;
+    getTile(state, 2, 2).supply = 0;
+    state.walls["3,2:W"] = { hp: 30, active: true, trimKey: "Navy", owner: "vance" };
+    const change_uniform = { coat: "Crimson", trim: "Navy" } as const;
+    const { nextState, events } = resolveTurn(state, { clara: { ...emptySub(), orders: [{
+      regiment_id: clara.id, action: "MOBILIZE", dir: "E", change_uniform,
+    }] } });
+    assert.ok(events.some(event => event.type === "mobilize_blocked"));
+    assert.equal(nextState.regiments[clara.id]?.x, 2);
+    assert.deepEqual(nextState.regiments[clara.id]?.uniform, change_uniform);
+    assert.equal(nextState.regiments[clara.id]?.inventory.wool, 20);
+    assert.equal(nextState.lastTurnActions[clara.id], "MOBILIZE");
+
+    const idle = resolveTurn(state, { clara: { ...emptySub(), orders: [{ regiment_id: clara.id, change_uniform }] } });
+    assert.equal(idle.nextState.lastTurnActions[clara.id], undefined);
+    assert.equal(idle.nextState.regiments[clara.id]?.strength, 10);
+  });
+
+  it("hides foreign gate keys and only allows uncontested capture of another owner's wall", () => {
+    const state = createInitialState(42, TEST_ROSTER);
+    const clara = state.regiments.clara_reg_1!;
+    const vance = state.regiments.vance_reg_1!;
+    clara.x = vance.x = 2;
+    clara.y = vance.y = 2;
+    clara.inventory.stone = vance.inventory.stone = 0;
+    getTile(state, 2, 2).supply = 0;
+    const edge = "2,2:N";
+    state.walls[edge] = { hp: 50, active: true, trimKey: "Olive", owner: "clara" };
+    assert.equal(buildPlayerSnapshot(state, "clara").walls[edge]?.trimKey, "Olive");
+    assert.deepEqual(buildPlayerSnapshot(state, "vance").walls[edge], { hp: 50, active: true });
+
+    const rekey = (regiment_id: string): TurnSubmission => ({
+      ...emptySub(), orders: [{ regiment_id, action: "BUILD_WALL", edge: "N" }],
+    });
+    const contested = resolveTurn(state, { clara: rekey(clara.id), vance: rekey(vance.id) });
+    assert.deepEqual(contested.nextState.walls[edge], { hp: 50, active: true, trimKey: "Crimson", owner: "clara" });
+    assert.ok(contested.events.some(event => event.type === "build_wall_rejected" && event.data.reason === "contested_wall"));
+
+    clara.y = 3;
+    const claimed = resolveTurn(state, { vance: rekey(vance.id) });
+    assert.deepEqual(claimed.nextState.walls[edge], { hp: 50, active: true, trimKey: "Navy", owner: "vance" });
+    assert.equal(claimed.events.find(event => event.type === "build_wall")?.data.addedHp, 0);
+    assert.equal(claimed.nextState.regiments[vance.id]?.inventory.stone, 0);
   });
 
   it("ends campaign immediately when <= 2 survivors remain and ranks Top 2", () => {
@@ -480,45 +562,90 @@ describe("8-phase concurrent turn engine", () => {
     assert.ok(outSnap.visibleSquares.find(s => s.x === 2 && s.y === 2));
   });
 
-  it("restricts RECRUIT to Capital squares and awards one-time +10 score on undefended Capital capture", () => {
+  it("allows recruiting during a siege and awards 10 points only after three days of control", () => {
     const state = createInitialState(42, TEST_ROSTER);
-    const clara = state.regiments["clara_reg_1"]!;
-    const vance = state.regiments["vance_reg_1"]!;
-    const claraCap = { x: clara.x, y: clara.y };
+    const clara = state.regiments.clara_reg_1!;
+    const vance = state.regiments.vance_reg_1!;
+    const capital = { x: clara.x, y: clara.y };
 
-    // Move Clara off her Capital onto a non-Capital square (2,2) and try to RECRUIT -> rejected
-    clara.x = 2; clara.y = 2; clara.inventory.gold = 100;
-    const t1 = resolveTurn(state, {
-      clara: { private_thought: "Try field recruit", orders: [{ regiment_id: "clara_reg_1", action: "RECRUIT", count: 2 }] },
+    Object.assign(clara, { x: 2, y: 2 });
+    clara.inventory.gold = 100;
+    Object.assign(vance, capital);
+    vance.inventory.gold = 100;
+
+    const day1 = resolveTurn(state, {
+      clara: { private_thought: "Recruit in the field", orders: [{ regiment_id: clara.id, action: "RECRUIT", count: 2 }] },
+      vance: { private_thought: "Recruit at the capital", orders: [{ regiment_id: vance.id, action: "RECRUIT", count: 3 }] },
     });
-    assert.equal(t1.nextState.regiments["clara_reg_1"]!.soldiers, 10);
-    assert.ok(t1.events.some(e => e.type === "recruit_rejected"));
+    assert.equal(day1.nextState.regiments[clara.id]!.soldiers, 10);
+    assert.ok(day1.events.some(e => e.type === "recruit_rejected"));
+    assert.equal(day1.nextState.regiments[vance.id]!.soldiers, 13);
 
-    // Move Vance onto Clara's undefended Capital -> captures it for one-time +10 score AND can RECRUIT there
-    const state2 = createInitialState(42, TEST_ROSTER);
-    const clara2 = state2.regiments["clara_reg_1"]!;
-    const vance2 = state2.regiments["vance_reg_1"]!;
-    clara2.x = 2; clara2.y = 2; // leaves Capital undefended
-    vance2.x = claraCap.x; vance2.y = claraCap.y; vance2.inventory.gold = 100;
+    const day2 = resolveTurn(day1.nextState, {});
+    for (const [index, result] of [day1, day2].entries()) {
+      const snapshot = buildPlayerSnapshot(result.nextState, "clara");
+      const tile = snapshot.globalBoard.find(t => t.x === capital.x && t.y === capital.y)!;
+      assert.equal(tile.capitalSiegeDays, index + 1);
+      assert.equal(tile.capitalCaptured, false);
+      assert.equal("capitalSiegeAttacker" in tile, false);
+      assert.equal(result.nextState.players.vance!.capitalsCaptured, 0);
+      assert.ok(result.events.some(e => e.type === "capital_siege" && e.data.siegeDays === index + 1));
+    }
 
-    const t2 = resolveTurn(state2, {
-      vance: { private_thought: "Sack Clara's Capital and recruit", orders: [{ regiment_id: "vance_reg_1", action: "RECRUIT", count: 3 }] },
-    });
-    assert.equal(t2.nextState.players["vance"]!.capitalsCaptured, 1);
-    assert.equal(t2.nextState.regiments["vance_reg_1"]!.soldiers, 13);
-    assert.ok(t2.events.some(e => e.type === "capital_captured" && e.data.capturedBy === "vance"));
+    const day3 = resolveTurn(day2.nextState, {});
+    assert.equal(getTile(day3.nextState, capital.x, capital.y).capitalCaptured, true);
+    assert.ok(day3.events.some(e => e.type === "capital_captured" && e.data.capturedBy === "vance"));
+    assert.equal(day3.nextState.players.clara!.alive, true);
+    assert.ok(day3.nextState.regiments[clara.id]);
 
-    // Leaderboard reflects Vance at Rank #1 with score 10
-    const snap = buildPlayerSnapshot(t2.nextState, "clara");
-    assert.equal(snap.killLeaderboard[0]!.playerId, "vance");
-    assert.equal(snap.killLeaderboard[0]!.score, 10);
-    assert.equal(snap.killLeaderboard[0]!.capitalsCaptured, 1);
+    const snapshot = buildPlayerSnapshot(day3.nextState, "clara");
+    assert.equal(snapshot.killLeaderboard[0]!.playerId, "vance");
+    assert.equal(snapshot.killLeaderboard[0]!.score, 10);
+    assert.equal(snapshot.killLeaderboard[0]!.capitalsCaptured, 1);
 
-    // Staying on already-captured Capital does NOT award a second +10 bounty
-    const t3 = resolveTurn(t2.nextState, {
-      vance: { private_thought: "Hold sacked capital", orders: [{ regiment_id: "vance_reg_1", action: "RECOVER" }] },
-    });
-    assert.equal(t3.nextState.players["vance"]!.capitalsCaptured, 1);
+    const day4 = resolveTurn(day3.nextState, {});
+    assert.equal(day4.nextState.players.vance!.capitalsCaptured, 1);
+    assert.equal(day4.events.some(e => e.type === "capital_captured"), false);
+  });
+
+  it("resets a siege when the capital is empty or defended and starts a new count when control switches", () => {
+    const state = createInitialState(42, TEST_ROSTER);
+    const clara = state.regiments.clara_reg_1!;
+    const vance = state.regiments.vance_reg_1!;
+    const capital = { x: clara.x, y: clara.y };
+    const vanceHome = { x: vance.x, y: vance.y };
+
+    Object.assign(clara, { x: 2, y: 2 });
+    Object.assign(vance, capital);
+    const day1 = resolveTurn(state, {});
+    const day2 = resolveTurn(day1.nextState, {});
+    const siege = (result: typeof day2) => getTile(result.nextState, capital.x, capital.y);
+    assert.equal(siege(day2).capitalSiegeDays, 2);
+
+    const vacant = structuredClone(day2.nextState);
+    Object.assign(vacant.regiments.vance_reg_1!, vanceHome);
+    const emptyDay = resolveTurn(vacant, {});
+    assert.equal(siege(emptyDay).capitalSiegeDays, 0);
+    assert.equal(siege(emptyDay).capitalSiegeAttacker, undefined);
+
+    const defended = structuredClone(day2.nextState);
+    Object.assign(defended.regiments.clara_reg_1!, capital);
+    const defendedDay = resolveTurn(defended, {});
+    assert.equal(siege(defendedDay).capitalSiegeDays, 0);
+    assert.equal(siege(defendedDay).capitalSiegeAttacker, undefined);
+
+    const contested = structuredClone(day2.nextState);
+    Object.assign(contested.regiments.orla_reg_1!, capital);
+    assert.equal(siege(resolveTurn(contested, {})).capitalSiegeAttacker, "vance");
+
+    contested.regiments.orla_reg_1!.soldiers += 1;
+    const switchDay = resolveTurn(contested, {});
+    assert.equal(siege(switchDay).capitalSiegeAttacker, "orla");
+    assert.equal(siege(switchDay).capitalSiegeDays, 1);
+    assert.equal(switchDay.nextState.players.vance!.capitalsCaptured, 0);
+    const day5 = resolveTurn(resolveTurn(switchDay.nextState, {}).nextState, {});
+    assert.equal(day5.nextState.players.orla!.capitalsCaptured, 1);
+    assert.equal(day5.nextState.players.vance!.capitalsCaptured, 0);
   });
 
   it("advances only Rank #1 when 3+ players survive to Day 30 (Endgame Shot Clock)", () => {

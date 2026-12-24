@@ -18,6 +18,28 @@ export const TEST_ROSTER: CommanderConfig[] = [
 ];
 
 describe("Combat resolver", () => {
+  it("uses Starter to stand down to bound decoys while retaining friendly fire", () => {
+    const state = createInitialState(101, TEST_ROSTER);
+    const clara = state.regiments.clara_reg_1!;
+    clara.x = clara.y = 2;
+    const detachment = {
+      ...structuredClone(clara),
+      id: "clara_reg_2",
+      uniform: { coat: "Crimson", trim: "Navy" } as const,
+    };
+    state.regiments[detachment.id] = detachment;
+    state.players.clara!.params.$DECOY = { ...detachment.uniform };
+    const ceasefire = resolveCombatSquare(state, { x: 2, y: 2 }, false, Rng.fromSeed(1), new Map(), new Map());
+    assert.ok(ceasefire?.receipt.rounds[0]?.actions.every(action => action.tier === "STAND_DOWN"));
+
+    state.players.clara!.params.$DECOY = null;
+    const clash = resolveCombatSquare(state, { x: 2, y: 2 }, false, Rng.fromSeed(1), new Map(), new Map());
+    const action = clash?.receipt.rounds[0]?.actions.find(action => action.uniform === "Crimson/Crimson");
+    assert.equal(action?.targetUniform, "Crimson/Navy");
+    assert.equal(action?.tier, "ATTACK");
+    assert.equal(state.players.clara!.kills, 0);
+  });
+
   it("uses Starter ally stand-down before focusing on the designated enemy", () => {
     const state = createInitialState(101, TEST_ROSTER);
     const clara = state.regiments.clara_reg_1!;

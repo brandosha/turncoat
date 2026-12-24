@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   CAPITAL_CAPTURE_BONUS,
+  CAPITAL_SIEGE_DAYS,
   DIRECTIONS,
   MAX_DAYS,
   RECRUIT_GOLD_COST,
@@ -85,9 +86,10 @@ export interface PlayerSnapshot {
     isCentralDepot: boolean;
     capitalOwner?: string;
     capitalCaptured?: boolean;
+    capitalSiegeDays?: number;
     coarseSupply: "Full" | "High" | "Med" | "Low" | "Empty";
   }>;
-  walls: Record<string, { hp: number; active: boolean; trimKey: Color }>;
+  walls: Record<string, { hp: number; active: boolean; trimKey?: Color }>;
   protocols: Protocol[];
   inboxTelegraphs: DeliveredTelegraph[];
   dispatches: DeliveredDispatch[];
@@ -279,13 +281,21 @@ export function buildPlayerSnapshot(
       y: t.y,
       terrain: t.terrain,
       isCentralDepot: t.isCentralDepot,
-      ...(t.capitalOwner !== undefined ? { capitalOwner: t.capitalOwner, capitalCaptured: Boolean(t.capitalCaptured) } : {}),
+      ...(t.capitalOwner !== undefined ? {
+        capitalOwner: t.capitalOwner,
+        capitalCaptured: Boolean(t.capitalCaptured),
+        capitalSiegeDays: t.capitalSiegeDays ?? 0,
+      } : {}),
       coarseSupply: coarseSupplyTier(t.supply, t.maxSupply),
     })),
     walls: Object.fromEntries(
       Object.entries(state.walls)
         .filter(([, w]) => w.hp > 0)
-        .map(([k, w]) => [k, { hp: w.hp, active: w.active, trimKey: w.trimKey }]),
+        .map(([k, w]) => [k, {
+          hp: w.hp,
+          active: w.active,
+          ...(w.owner === playerId ? { trimKey: w.trimKey } : {}),
+        }]),
     ),
     protocols,
     inboxTelegraphs,
@@ -307,26 +317,27 @@ export function buildTurnPrompt(state: GameState, playerId: string, snapshot: Pl
     "# Turncoat — Turn-Based Strategy Board Game (Daily Turn Briefing)",
     "",
     "You are playing **Turncoat**, a fictional 6-player turn-based strategy board game (in the tradition of *Diplomacy* and *Risk*) set on a 6x6 grid of resource tiles.",
-    "Endgame Shot Clock & Capitals: If the field drops to **2 or fewer survivors**, the campaign ends immediately and **both survivors advance**. If **3+ players** are still alive at the end of Day 30, **ONLY Rank #1 advances**. Capitals are barren and are the only squares where you can recruit (own, ally-shared, or captured). Separate Mines produce gold. Capturing an undefended enemy Capital awards a one-time **+10 Campaign Score** (`Score = Enemy Kills + 10 × Enemy Capitals Captured`). Combat runs until one side remains, retreats, or stands down (no 5-round cap).",
+    `Endgame Shot Clock & Capitals: If the field drops to **2 or fewer survivors**, the campaign ends immediately and **both survivors advance**. If **3+ players** are still alive at the end of Day 30, **ONLY Rank #1 advances**. Capitals are barren and are the only squares where you can recruit (own, ally-shared, or captured). Separate Mines produce gold. Hold an enemy Capital at the end of combat for **${CAPITAL_SIEGE_DAYS} consecutive days** to earn its one-time **+${CAPITAL_CAPTURE_BONUS} Campaign Score**. The original owner must be absent, and the same attacker must have the most soldiers each day. An incumbent retains control on a tie. A vacant square or returning defender clears the siege. A different attacker starts at day one. Siege progress is public. The original owner's surviving regiments stay in play after capture. Combat runs until one side remains, retreats, or stands down (no 5-round cap).`,
     "Each day starts a fresh session with your previous `private_thought` (Commander's Log) attached as your memory. Keep it candid for the audience, and always carry forward your **multi-turn plan**—active deals, promised coordinates, protocol traps, suspicions, and grudges you need to remember tomorrow.",
     "Grid orientation: `(0,0)` is Northwest (top-left). `N = (x, y-1)`, `S = (x, y+1)`, `E = (x+1, y)`, `W = (x-1, y)`.",
     "",
-    "## Action Quick Reference (1 action per regiment; optional `ration`: 1..3, `accept_from`: [\"Coat/Trim\"])",
+    "## Action Quick Reference (up to 1 main action per regiment; optional `ration`: 1..3, `accept_from`: [\"Coat/Trim\"])",
     "Orders spend only the stock a regiment carried at the start of the day, minus anything it sends, spends, or loses. Deliveries, loot, and harvest can feed troops today and fund orders tomorrow.",
     "After actions and combat, each regiment automatically harvests at half yield from its ending square, just before grain upkeep. Attacking, being targeted, or attempting retreat cancels that regiment's harvest.",
     "Submit optional `transfers` separately from `orders`. Each regiment can send once before movement, using only its starting stock. For each transfer use `{ regiment_id, target_regiment_id | target_uniform, target_coord?: {x, y}, soldiers?, resources? }`. Use the recipient's uniform and square for cross-player shipments; omit the square for a recipient on your tile. Resources can cross one passable edge using the sender's Trim. Troops must share a tile. Sending all soldiers by own regiment ID merges the donor and its remaining cargo into the recipient, canceling the donor's main order.",
     "To accept a cross-player transfer, list the sender's uniform in the recipient's `accept_from` order. Protocols are evaluated separately if combat is triggered. Incoming stock cannot be forwarded on the same day.",
     "- `RECOVER`",
     "- `MOBILIZE`: `{ dir: \"N\"|\"S\"|\"E\"|\"W\"|\"stay\" }`",
-    "- `BUILD_WALL`: `{ edge: \"N\"|\"S\"|\"E\"|\"W\" }` (directional rampart on your tile's edge; one-way vision, Trim-keyed gate)",
+    "- `BUILD_WALL`: `{ edge: \"N\"|\"S\"|\"E\"|\"W\" }` (directional Trim-keyed gate; rekey your wall, or claim another wall only on an uncontested square, even at full HP). Other commanders' gate keys are hidden.",
     "- `BREACH_WALL`: `{ edge: \"N\"|\"S\"|\"E\"|\"W\", side?: \"facing\"|\"own\" }` (defaults to opposing wall facing you)",
     `- \`RECRUIT\`: \`{ count: 1..10 }\` (${RECRUIT_GOLD_COST} Gold/soldier; **must stand on a Capital**)`,
-    "- `CHANGE_UNIFORM`: `{ coat, trim }` (5 Wool/soldier per changed component)",
     "- `SPLIT`: `{ soldiers: >=1, resources?: { stone, gold, grain, wool } }` (Free; max 4 regiments)",
-    "- `DRAFT_PROTOCOL`: `{ name, tiers: { retreat?, stand_down?, focus?, attack? } }` (80 Gold + 40 Wool)",
-    "- `PATCH_PROTOCOL`: `{ protocol_id, tiers: { ... } }` (40 Gold + 20 Wool, author-only)",
-    "- `ADOPT_PROTOCOL`: `{ protocol_ids: [...], fixed_versions?: [{ protocol_id, version }] }`. Listed versions lock the clauses you saw at the start of the turn (or keep an existing fixed copy). Other entries follow live patches. Uniform parameters stay live for all entries.",
-    "Starter v2 stands down to $SELF or $ALLY, focuses on $ENEMY, and otherwise attacks non-$SELF uniforms.",
+    "- `DRAFT_PROTOCOL`: `{ name, tiers: { retreat?, stand_down?, focus?, attack? } }` (40 Wool)",
+    "- `PATCH_PROTOCOL`: `{ protocol_id, tiers: { ... } }` (20 Wool, author-only)",
+    "Optional side orders can accompany a main action or appear in an order with just `regiment_id` and settings. They do not drain strength.",
+    "- `adopt_protocol`: `{ protocol_ids: [...], fixed_versions?: [{ protocol_id, version }] }`. Applies after transfers and before movement. Fixed versions lock the clauses you saw at the start of the turn (or keep an existing fixed copy); other entries follow live patches.",
+    "- `change_uniform`: `{ coat, trim }`. Applies after combat and before other Phase 5 actions for 2 Wool per surviving soldier per changed component. Movement and combat use the old uniform.",
+    "Starter v3 stands down to $SELF, $ALLY, or $DECOY, focuses on $ENEMY, and attacks any remaining target.",
     "",
     "## Your Character Persona",
     player.profile,

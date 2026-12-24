@@ -4,7 +4,7 @@
 
 Turncoat is a concurrent-turn, **6-player** industrial war-room social-deduction strategy game played on a $6 \times 6$ **grid** of depleting resource squares over **30-day campaigns**. Each player commands up to **4 autonomous regiments** that carry physical resource inventories, wear a **36-color uniform** (`Coat` + `Trim` from 6 base colors), and follow boolean **Combat Protocols** over the field telegraph to decide whether to retreat, stand down, focus-fire, or attack.
 
-* **Capitals & Central Depots:** The six barren starting Capitals are the only squares where regiments can `RECRUIT`. Capturing an undefended enemy Capital awards a one-time **`+10` Campaign Score** bounty. Mines elsewhere provide gold, and four high-supply Central Depots give commanders a reason to contest the interior.
+* **Capitals & Central Depots:** The six barren starting Capitals are the only squares where regiments can `RECRUIT`. Holding an enemy Capital for three consecutive days awards a one-time **`+10` Campaign Score** bounty. Mines elsewhere provide gold, and four high-supply Central Depots give commanders a reason to contest the interior.
 
 * **In-Campaign Elimination:** A player is eliminated immediately if they control **0 regiments** (zero remaining soldiers) at the end of `COMBAT` or **Rations, Recovery, Action Drain & Starvation Desertion**.
 
@@ -34,18 +34,18 @@ The board is a $6 \times 6$ **grid** (`0..5, 0..5`) totaling 36 squares, with `(
 | Square Type | Resource | Base Yield / Soldier | Primary Role |
 | ----- | ----- | ----- | ----- |
 | **Quarry** | `Stone` | `8` | Build and repair physical edge walls (`BUILD_WALL`: `2 Stone/HP`, `50 Stone` to activate at `25 HP`, `100 Stone` for a full wall). |
-| **Mine** | `Gold` | `8` | Capital investment (`RECRUIT`: `15 Gold/soldier`, `DRAFT_PROTOCOL`: `80 Gold + 40 Wool`, `PATCH_PROTOCOL`: `40 Gold + 20 Wool`). |
+| **Mine** | `Gold` | `8` | Recruitment (`RECRUIT`: `15 Gold/soldier`). |
 | **Field** | `Grain` | `8` | Daily upkeep rations (`1..3` per soldier) and recovery scaling. |
 | **Capital** | None | `0` | Recruitment and capital capture scoring. |
-| **Pasture** | `Wool` | `8` | Uniform dyes (`CHANGE_UNIFORM`: `5 Wool/soldier` per component), cross-uniform troop transfers, and protocol drafting/patching (`DRAFT_PROTOCOL`: `40 Wool`, `PATCH_PROTOCOL`: `20 Wool`). |
+| **Pasture** | `Wool` | `8` | Uniform dyes (`change_uniform`: `2 Wool/soldier` per component), cross-uniform troop transfers, and protocol drafting/patching (`DRAFT_PROTOCOL`: `40 Wool`, `PATCH_PROTOCOL`: `20 Wool`). |
 
 * **Starting Capitals, Loadouts & Map Layout:**
 
   * **6 Starting Capitals:** The same evenly spaced perimeter pattern is rotated by the seed, then assigned randomly to commanders. Capitals yield nothing and start at `supply = 0`, `max_supply = 0`. Only capitals permit `RECRUIT` (own, ally-shared, or captured). Mines are separate tiles.
 
-    * **One-Time Capital Capture Bounty (`+10` Score):** If at the end of Phase 4 `COMBAT` an uncaptured Capital has **0 regiments belonging to its original owner** and **at least 1 non-owner regiment**, the Capital is **captured (sacked)** permanently (`captured = true`), awarding **`+10` Campaign Score** to the non-owner player with the most soldiers on that square (tie-break: random). The original owner is **not** eliminated while they still have soldiers elsewhere, and peaceful ally co-occupation while the owner holds the Capital does **not** trigger a capture.
+    * **Three-Day Sieges (`+10` Score):** A commander begins a siege by having the most surviving soldiers on an uncaptured enemy Capital at the end of Phase 4, with no regiments of its original owner present. The same commander must hold it for three consecutive days. An incumbent keeps control in a troop-count tie. Other ties are decided by the seeded random generator. If the owner returns or the square is empty, the siege resets to zero. If control switches to a different attacker, the new siege starts at day one. The third day marks the Capital permanently captured and awards its one-time `+10` Campaign Score. Capture leaves the original owner and any surviving regiments in play. Siege progress is visible to all commanders.
 
-  * **Turn 1 Starting Loadout:** Each player starts with **1 regiment** (`10` soldiers, `10` strength, `ration = 1`), a distinct solid signature `Uniform` (`Coat == Trim`, e.g., `Crimson/Crimson`, pre-bound to `$SELF`), baseline inventory (`80 Grain`, `75 Gold`, `50 Stone`, `40 Wool`), and 1 free pre-equipped **Starter Protocol v2** (`stand_down: "uniform IS $SELF OR uniform IS $ALLY"`, `focus: "uniform IS $ENEMY"`, `attack: "uniform IS NOT $SELF"`). All players' Day 1 **starting uniforms and starting Capital coordinates** are publicly announced at the start of the campaign.
+  * **Turn 1 Starting Loadout:** Each player starts with **1 regiment** (`10` soldiers, `10` strength, `ration = 1`), a distinct solid signature `Uniform` (`Coat == Trim`, e.g., `Crimson/Crimson`, pre-bound to `$SELF`), baseline inventory (`80 Grain`, `75 Gold`, `50 Stone`, `40 Wool`), and 1 free pre-equipped **Starter Protocol v3** (`stand_down: "uniform IS $SELF OR uniform IS $ALLY OR uniform IS $DECOY"`, `focus: "uniform IS $ENEMY"`, `attack: "TRUE"`). All players' Day 1 **starting uniforms and starting Capital coordinates** are publicly announced at the start of the campaign.
 
   * **4 Central Depots (`(2,2), (2,3), (3,2), (3,3)`):** Seed-shuffle 2 Fields at `1000` supply each, 1 Mine at `600`, and 1 Pasture at `600`. Each starts at its maximum supply.
 
@@ -61,7 +61,7 @@ The board is a $6 \times 6$ **grid** (`0..5, 0..5`) totaling 36 squares, with `(
 
     `Gain` is subtracted from the square's `supply`. *(If multiple regiments harvest the same square on the same turn and their combined `Gain` exceeds remaining `supply`, the remaining `supply` is split proportionally among them.)* Once a square hits `0` supply, it yields `0`.
 
-* **Directional Edge Walls (One-Way Ramparts & Trim-Keyed Gates):** Walls are **directional** and sit on a specific tile's side of a shared edge (`x,y:DIR`, e.g., `1,4:N` is built on `(1,4)` facing North toward `(1,3)`). Two regiments on adjacent tiles may each build their own wall facing opposite directions on the same shared edge. Each wall has a maximum of **`50 HP`**, tracks an `active` state, and stores a **`trimKey`** color locked to the builder's `uniform.trim` when first built from `0 HP` (persisting through repairs until destroyed to `0 HP`).
+* **Directional Edge Walls (One-Way Ramparts & Trim-Keyed Gates):** Walls are **directional** and sit on a specific tile's side of a shared edge (`x,y:DIR`, e.g., `1,4:N` is built on `(1,4)` facing North toward `(1,3)`). Two regiments on adjacent tiles may each build their own wall facing opposite directions on the same shared edge. Each wall has a maximum of **`50 HP`**, tracks an `active` state, and stores its owner and a **`trimKey`** matching the builder’s `uniform.trim`. The owner can rekey it with `BUILD_WALL`. A different commander can claim or rekey it only while no opposing regiment occupies the wall’s tile.
 
   * **`25 HP` Activation Threshold:** A wall under construction (`1..24 HP`) is **inactive** (passable and transparent). Once a wall reaches **`25 HP`**, it becomes **active** and remains active until breached all the way down to **`0 HP`** (where it is destroyed and removed).
 
@@ -128,7 +128,7 @@ Every regiment tracks:
 
 Players **never** see other players' identities or regiment IDs on the board—only Day 1 starting uniforms and starting Capital coordinates are public, making subsequent disguises and uniform swaps untraceable behind walls.
 
-* **Global Terrain, Walls & Coarse Supply Visibility:** All players see the full $6 \times 6$ board's **terrain types, directional wall HP / `active` / `trimKey` state, and coarse tile `supply` tier** (`Full`: 76–100%, `High`: 51–75%, `Med`: 26–50%, `Low`: 1–25%, `Empty`: 0%) every turn. Exact numeric `supply` is visible **only** on squares within a regiment's vision.
+* **Global Terrain, Walls & Coarse Supply Visibility:** All players see the full $6 \times 6$ board's **terrain types, directional wall HP and active status, and coarse tile `supply` tier** (`Full`: 76–100%, `High`: 51–75%, `Med`: 26–50%, `Low`: 1–25%, `Empty`: 0%) every turn. Only each wall’s owner sees its `trimKey`. Exact numeric `supply` is visible **only** on squares within a regiment's vision.
 
 * **Manhattan Distance 2 Vision (Strict One-Way Wall Shadows):** A regiment has vision on its own square, any orthogonally adjacent square (distance 1) with no active facing wall blocking entry into that square, any straight-line distance-2 square with no active facing wall on either step, and any **diagonal** distance-2 square **only if BOTH 2-step orthogonal paths are unblocked** (any active facing wall on either path casts a shadow over the corner). On every visible square, the regiment sees exact tile `supply` plus the **total non-own soldier count and distinct actions taken on the previous turn, grouped by `{ coat, trim }` uniform**. Individual enemy regiment boundaries and IDs are never revealed.
 
@@ -147,15 +147,20 @@ All players submit orders concurrently. Each regiment executes **one** main acti
 | Action | Resource Cost | Strength Drain | Effect |
 | ----- | ----- | ----- | ----- |
 | **`MOBILIZE(dir)`** | Free | `-2` *(move)* / `-1` *(stay)* | Move to an adjacent square (`N, S, E, W`) if no **active** wall blocks the edge, recording the departed square for retreat priority (`-2` strength); or pass `stay` to hold position and force a combat check (`-1` strength). |
-| **`BUILD_WALL(edge)`** | `2 Stone` per HP added | `-1` | Build or repair a directional wall on your tile's `edge` (`N, S, E, W`), adding up to $\max(1, \lfloor \text{soldiers} \times 2.4 \times \text{str\_mult} \rfloor)$ HP (capped at `50 HP` max and available `Stone`). Sets `trimKey = uniform.trim` when built from `0 HP`. Becomes **active** at `25 HP`. |
+| **`BUILD_WALL(edge)`** | `2 Stone` per HP added | `-1` | Build or repair a directional wall on your tile's `edge` (`N, S, E, W`), adding up to $\max(1, \lfloor \text{soldiers} \times 2.4 \times \text{str\_mult} \rfloor)$ HP (capped at `50 HP` max and available `Stone`). Sets the builder as owner and uses its current Trim. Existing walls can be rekeyed at full HP without paying Stone. Claiming a different commander’s wall requires uncontested occupation of its tile. Becomes **active** at `25 HP`. |
 | **`BREACH_WALL(edge, side?)`** | Free | `-2` | Attack a wall (`HP > 0`) on `edge` (`N, S, E, W`), dealing $\max(1, \lfloor \text{soldiers} \times 2.4 \times \text{str\_mult} \rfloor)$ damage. `side` defaults to `"facing"` (opposing wall on neighbor's side, falling back to `"own"` if none); pass `"own"` to demolish your own side's wall. Destroys the wall at `0 HP`. |
 | **`RECOVER`** | Free (uses turn) | `-1` | Idle rest day; **doubles** the `strength` gained from that turn's daily `Grain` ration. |
 | **`RECRUIT(count)`** | `15 Gold * count` | `-1` | **Requires standing on any Capital square** (own, ally-shared, or captured). Increase `soldiers` by `count` (**capped at max `10` soldiers per regiment per turn**). New soldiers enter at `10` strength and merge via floored soldier-weighted average. |
-| **`CHANGE_UNIFORM(coat, trim)`** | `5 Wool * soldiers` per changed component (`10/soldier` if both) | `-1` | Re-dye `Coat`, `Trim`, or both. No charge for unchanged components. |
-| **`DRAFT_PROTOCOL(name, tiers)`** | `80 Gold + 40 Wool` | `-1` | Register a new reusable 4-tier Combat Protocol (`version = 1`) in the player's protocol library (max **8 `AND`/`OR` operators per tier**). |
-| **`PATCH_PROTOCOL(protocol_id, tiers)`** | `40 Gold + 20 Wool` | `-1` | **Author-only.** Increment `version` and update the live 4-tier formulas of `protocol_id` in-place (max **8 `AND`/`OR` operators per tier**). Immediately propagates to all live entries for `protocol_id` with **no push alert**—updated `version` and formulas appear silently in recipients' protocol libraries on the next turn. |
-| **`ADOPT_PROTOCOL(protocol_ids[], fixed_versions?)`** | Free (uses turn) | `-1` | Replace the active loadout with the listed known protocols. Entries in `fixed_versions: [{ protocol_id, version }]` use the copy available to the commander at the start of the turn or retain the regiment’s existing fixed copy. Omit an entry to follow its live patches. The combined-tier limit is **16 `AND`/`OR` operators**. |
+| **`DRAFT_PROTOCOL(name, tiers)`** | `40 Wool` | `-1` | Register a new reusable 4-tier Combat Protocol (`version = 1`) in the player's protocol library (max **8 `AND`/`OR` operators per tier**). |
+| **`PATCH_PROTOCOL(protocol_id, tiers)`** | `20 Wool` | `-1` | **Author-only.** Increment `version` and update the live 4-tier formulas of `protocol_id` in-place (max **8 `AND`/`OR` operators per tier**). Immediately propagates to all live entries for `protocol_id` with **no push alert**—updated `version` and formulas appear silently in recipients' protocol libraries on the next turn. |
 | **`SPLIT(soldiers, resources)`** | Free | `-1` | Divide into two regiments on the same square; the new regiment inherits the parent regiment's exact `strength`, `uniform`, `protocol`, and `ration`. Blocked if player is already at the **4-regiment cap** or either regiment would have $< 1$ soldier; excess inventory is dropped proportionally. |
+
+### Optional Regiment Settings
+
+Set either field on a regiment’s order with or without a main action. Neither field drains strength.
+
+- **`adopt_protocol: { protocol_ids, fixed_versions? }`** equips known protocols after transfers and before movement. Each entry in `fixed_versions: [{ protocol_id, version }]` uses the copy available at the start of the turn or retains a fixed copy already carried by that regiment. Omitted entries follow live patches. The combined-tier limit is **16 `AND`/`OR` operators**.
+- **`change_uniform: { coat, trim }`** applies after combat and before recruiting, splitting, and other Phase 5 orders. Pay **2 Wool per surviving soldier per changed component** from spendable stock. The old uniform governs transfers, movement, gate access, and combat that day. Observers can see the resulting uniform when it is in view, but the change is omitted from enemy `last_actions`.
 
 ### Transfers and Merges
 
@@ -163,7 +168,7 @@ Submit an optional `transfers` array alongside `orders`, with at most one outgoi
 
 - **Resources:** Send stone, gold, grain, or wool on the same tile or across one cardinal edge. The sender's Trim must be able to pass the edge under the normal movement rules. An active gate built or breached later that turn does not affect the transfer.
 - **Recipients:** Use `target_regiment_id` for your own regiment. For another commander's regiment, use `target_uniform` and specify `target_coord: { x, y }` for an adjacent tile. Omitting the coordinate selects the sender's square. The recipient must list the sender's uniform in its main order's `accept_from`. Transfer consent does not change how the regiments behave in combat. If multiple regiments with the requested uniform consent on that square, the largest is selected, with a seeded random tie-break.
-- **Troops:** Transfer soldiers only on the same tile. The sender pays 5 Wool per soldier for each uniform component that differs. Incoming soldiers take the receiver's uniform and use the existing soldier-weighted strength calculation. The sender must keep at least one soldier when transferring troops to another commander.
+- **Troops:** Transfer soldiers only on the same tile. The sender pays 2 Wool per soldier for each uniform component that differs. Incoming soldiers take the receiver's uniform and use the existing soldier-weighted strength calculation. The sender must keep at least one soldier when transferring troops to another commander.
 - **Merges:** Send every soldier by own regiment ID to merge. The donor also sends all remaining cargo after any wool cost, regardless of the resource amounts specified. The receiver keeps its identity, uniform, loadout, and main order. The donor disappears, canceling its main order and automatic harvest. A regiment with a valid outgoing merge order cannot receive any transfer that turn, so merges cannot form chains or cycles. Incoming cargo beyond the receiver's capacity is dropped under the normal inventory rules.
 
 ## 6. Combat System (Uncapped 4-Tier Boolean Resolver)
@@ -195,11 +200,11 @@ Every protocol defines four boolean expressions evaluated against each opposing 
 }
 ```
 
-* **Modular Loadouts (`ADOPT_PROTOCOL(protocol_ids[])`) & Complexity Caps:**
+* **Modular Loadouts (`adopt_protocol.protocol_ids`) & Complexity Caps:**
 
   * A regiment replaces its active protocol with the combined result of `protocol_ids[]`. For each of the 4 tiers, all non-empty formulas in the list are merged using logical `OR`: `(proto_1_tier) OR (proto_2_tier)`. Empty/omitted tiers evaluate to `FALSE`.
 
-  * A single protocol (`DRAFT_PROTOCOL` / `PATCH_PROTOCOL`) may contain at most **8 `AND`/`OR` operators per tier**, and a combined regiment loadout (`ADOPT_PROTOCOL`) may contain at most **16 `AND`/`OR` operators per tier** (including the `OR` connectors between protocols). Fixed entries preserve the protocol formulas, not the commander’s parameter bindings.
+  * A single protocol (`DRAFT_PROTOCOL` / `PATCH_PROTOCOL`) may contain at most **8 `AND`/`OR` operators per tier**, and a combined regiment loadout (`adopt_protocol`) may contain at most **16 `AND`/`OR` operators per tier** (including the `OR` connectors between protocols). Fixed entries preserve the protocol formulas, not the commander’s parameter bindings.
 
 * **Expression Grammar:**
 
@@ -284,6 +289,7 @@ Each regiment's dropped loot is resolved individually based on casualties suffer
 1. **`TELEGRAPHS`, `DISPATCHES` & `PARAMS`** — Deliver up to 3 private Telegraphs per player (with any attached `SEND_PROTOCOL` blueprints), deliver all optional public Dispatches to every living player, and apply live player-level `params` updates (active that turn in Phase 4 `COMBAT`).
 
    * **1b. Transfers** — Resolve the separate transfer orders using starting positions and stocks, then remove merged donors before movement.
+   * **1c. Adoption** — Equip submitted protocol loadouts for this day’s combat.
 
 2. **`MOBILIZE`** $\rightarrow$ **`BUILD_WALL`** $\rightarrow$ **`BREACH_WALL`** — Resolve in three strict sub-phases:
 
@@ -293,9 +299,9 @@ Each regiment's dropped loot is resolved individually based on casualties suffer
 
    * **2c. `BREACH_WALL`:** Apply mass-based breach damage to walls (`HP > 0`), destroying and deactivating walls at `0 HP`. Because `MOBILIZE` runs first on Turn $T+1$, any wall breached to `0 HP` on Turn $T$—even if repaired during sub-phase 2b—is guaranteed to be passable at the start of Turn $T+1$.
 
-4. **`COMBAT`** — Resolve all primary triggered squares first, then resolve any enqueued retreat follow-up combats in a **Phase 4b** pass. Run the uncapped 4-tier boolean resolver, prune `0`-soldier regiments, distribute per-regiment loot, record combat kills (excluding self-kills), evaluate **Capital Captures** (`+10` one-time score if an uncaptured Capital has `0` owner regiments and $\ge 1$ non-owner regiment), and check **in-campaign elimination**.
+4. **`COMBAT`** — Resolve all primary triggered squares first, then resolve any enqueued retreat follow-up combats in a **Phase 4b** pass. Run the uncapped 4-tier boolean resolver, prune `0`-soldier regiments, distribute per-regiment loot, record combat kills (excluding self-kills), evaluate **Capital Sieges** (three consecutive days of control by the same attacker, with the original owner absent, earn the one-time `+10`), and check **in-campaign elimination**.
 
-5. **`ECONOMY & PROTOCOLS`** — Resolve `RECRUIT`, `CHANGE_UNIFORM`, `SPLIT`, `DRAFT_PROTOCOL`, `PATCH_PROTOCOL`, and `ADOPT_PROTOCOL`.
+5. **`ECONOMY & PROTOCOLS`** — Apply uniform changes to surviving regiments, then resolve `RECRUIT`, `SPLIT`, `DRAFT_PROTOCOL`, and `PATCH_PROTOCOL`.
 
 6. **Harvest, Rations, Recovery, Action Drain & Starvation Desertion** — First harvest eligible regiments’ ending squares. Then deduct $\text{soldiers} \times \text{ration}$ from `inventory.grain`. If a regiment cannot afford its configured `ration`, it pays the highest affordable integer tier (`1..2`). Upkeep can draw on any grain currently carried, including same-day deliveries, loot, and harvest. Apply each regiment's Phase 2–5 action strength drain (`-1` or `-2`) together with upkeep:
 

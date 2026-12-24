@@ -2,6 +2,7 @@ import { checkEliminations, resolveCombatSquare } from "./combat.js";
 import {
   BASE_HARVEST_YIELD,
   CAPITAL_CAPTURE_BONUS,
+  CAPITAL_SIEGE_DAYS,
   DRAFT_PROTOCOL_GOLD,
   DRAFT_PROTOCOL_WOOL,
   GRID_SIZE,
@@ -105,6 +106,9 @@ export function resolveTurn(
   const deliveredTelegraphs: DeliveredTelegraph[] = [];
   const deliveredDispatches: DeliveredDispatch[] = [];
   const ordersByRegiment = new Map<string, RegimentOrder>();
+  const registeredRegiments = new Set<string>();
+  const protocolAdoptions = new Map<string, NonNullable<RegimentOrder["adopt_protocol"]>>();
+  const uniformChanges = new Map<string, NonNullable<RegimentOrder["change_uniform"]>>();
   const transfersByRegiment = new Map<string, TransferOrder>();
   const acceptFromByRegiment = new Map<string, Set<string>>();
 
@@ -185,8 +189,11 @@ export function resolveTurn(
     for (const order of sub.orders) {
       const reg = state.regiments[order.regiment_id];
       if (!reg || reg.owner !== playerId) continue;
-      if (ordersByRegiment.has(reg.id)) continue; // 1 action per regiment per turn
-      ordersByRegiment.set(reg.id, order);
+      if (registeredRegiments.has(reg.id)) continue;
+      registeredRegiments.add(reg.id);
+      if ("action" in order) ordersByRegiment.set(reg.id, order);
+      if (order.adopt_protocol) protocolAdoptions.set(reg.id, order.adopt_protocol);
+      if (order.change_uniform) uniformChanges.set(reg.id, order.change_uniform);
       if (order.ration !== undefined) {
         reg.ration = order.ration;
       }
@@ -369,6 +376,44 @@ export function resolveTurn(
     }
   }
 
+  // --- Phase 1c: Equip protocols for this turn's combat ---
+  for (const [regId, order] of protocolAdoptions) {
+    const reg = state.regiments[regId];
+    if (!reg) continue;
+    const player = state.players[reg.owner]!;
+    const deduped = [...new Set(order.protocol_ids)];
+    if (!deduped.every(id => player.knownProtocolIds.includes(id) && getLibraryProtocol(state, id))) {
+      continue;
+    }
+    const fixedProtocols: Record<string, Protocol> = {};
+    try {
+      for (const { protocol_id: id, version } of order.fixed_versions ?? []) {
+        if (!deduped.includes(id) || Object.hasOwn(fixedProtocols, id)) {
+          throw new Error(`Fixed versions must identify distinct protocols in the loadout: ${id}`);
+        }
+        const pinned = reg.fixedProtocols?.[id];
+        const available = pinned?.version === version ? pinned : getLibraryProtocol(prevState, id);
+        if (!prevState.players[player.id]?.knownProtocolIds.includes(id) || available?.version !== version) {
+          throw new Error(`Protocol ${id} version ${version} is not available to fix`);
+        }
+        fixedProtocols[id] = { ...available };
+      }
+      const protos = deduped.map(id => fixedProtocols[id] ?? getLibraryProtocol(state, id)!);
+      validateCombinedLoadout(protos);
+    } catch (err) {
+      emit("phase1c", "adopt_protocol_rejected", { regimentId: reg.id, error: (err as Error).message });
+      continue;
+    }
+    reg.protocolIds = deduped;
+    if (Object.keys(fixedProtocols).length) reg.fixedProtocols = fixedProtocols;
+    else delete reg.fixedProtocols;
+    emit("phase1c", "adopt_protocol", {
+      regimentId: reg.id,
+      protocolIds: deduped,
+      ...(order.fixed_versions?.length ? { fixedVersions: order.fixed_versions } : {}),
+    });
+  }
+
   // --- Phase 2: MOBILIZE -> BUILD_WALL -> BREACH_WALL ---
   const originSquares = new Map<string, Coord>();
   const triggeredCombatKeys = new Set<string>();
@@ -436,7 +481,7 @@ export function resolveTurn(
     emit("phase2a", "mobilize", { regimentId: reg.id, from: move.from, to: move.to });
   }
 
-  // 2b. BUILD_WALL (directional rampart on own tile's edge, keyed to builder's current trim when built from 0 HP)
+  // 2b. BUILD_WALL (directional rampart on current tile, keyed to the builder’s trim)
   for (const [regId, order] of ordersByRegiment) {
     if (order.action !== "BUILD_WALL") continue;
     const reg = state.regiments[regId];
@@ -445,16 +490,24 @@ export function resolveTurn(
     if (!adj) continue;
     const wk = wallKey({ x: reg.x, y: reg.y }, order.edge);
     const existing = state.walls[wk];
+    if (existing?.hp && existing.owner !== reg.owner &&
+        Object.values(state.regiments).some(other => other.owner !== reg.owner && other.x === reg.x && other.y === reg.y)) {
+      emit("phase2b", "build_wall_rejected", { regimentId: reg.id, wall: wk, reason: "contested_wall" });
+      continue;
+    }
     const wall = existing && existing.hp > 0
       ? existing
-      : { hp: 0, active: false, trimKey: reg.uniform.trim };
+      : { hp: 0, active: false, trimKey: reg.uniform.trim, owner: reg.owner };
     const mass = Math.max(1, Math.floor(reg.soldiers * WALL_MASS_MULTIPLIER * strMult(reg.strength)));
     const needed = Math.max(0, WALL_MAX_HP - wall.hp);
     const affordable = Math.floor(spendingStock.get(reg.id)!.stone / WALL_STONE_PER_HP);
     const added = Math.min(mass, needed, affordable);
-    if (added > 0) {
+    const rekeyed = wall.hp > 0 && (wall.trimKey !== reg.uniform.trim || wall.owner !== reg.owner);
+    if (added > 0 || rekeyed) {
       spend(reg, "stone", added * WALL_STONE_PER_HP);
       wall.hp += added;
+      wall.trimKey = reg.uniform.trim;
+      wall.owner = reg.owner;
       if (wall.hp >= WALL_ACTIVE_HP) wall.active = true;
       state.walls[wk] = wall;
       emit("phase2b", "build_wall", {
@@ -465,6 +518,7 @@ export function resolveTurn(
         hp: wall.hp,
         active: wall.active,
         trimKey: wall.trimKey,
+        ...(rekeyed ? { rekeyed: true, owner: wall.owner } : {}),
       });
     }
   }
@@ -558,24 +612,24 @@ export function resolveTurn(
     }
   }
 
-  // Evaluate one-time Capital Captures at end of Phase 4 COMBAT
+  // Evaluate siege control after all combat, before Phase 5 actions and upkeep.
   for (const tile of state.board) {
     if (!tile.capitalOwner || tile.capitalCaptured) continue;
     const regsHere = Object.values(state.regiments).filter(
       r => r.soldiers > 0 && r.x === tile.x && r.y === tile.y,
     );
-    if (regsHere.length === 0) continue;
     const ownerPresent = regsHere.some(r => r.owner === tile.capitalOwner);
-    if (ownerPresent) continue;
+    if (ownerPresent || regsHere.length === 0) {
+      tile.capitalSiegeDays = 0;
+      delete tile.capitalSiegeAttacker;
+      continue;
+    }
 
     // Tally non-owner soldiers by player
     const soldiersByPlayer = new Map<string, number>();
     for (const r of regsHere) {
-      if (r.owner !== tile.capitalOwner) {
-        soldiersByPlayer.set(r.owner, (soldiersByPlayer.get(r.owner) ?? 0) + r.soldiers);
-      }
+      soldiersByPlayer.set(r.owner, (soldiersByPlayer.get(r.owner) ?? 0) + r.soldiers);
     }
-    if (soldiersByPlayer.size === 0) continue;
 
     let maxSoldiers = -1;
     let tied: string[] = [];
@@ -587,18 +641,46 @@ export function resolveTurn(
         tied.push(pid);
       }
     }
-    const capturerId = tied.length === 1 ? tied[0]! : rng.pick(tied);
+    const incumbent = tile.capitalSiegeAttacker;
+    const attacker = incumbent && tied.includes(incumbent)
+      ? incumbent
+      : tied.length === 1 ? tied[0]! : rng.pick(tied);
+    const siegeDays = attacker === incumbent ? (tile.capitalSiegeDays ?? 0) + 1 : 1;
+    tile.capitalSiegeAttacker = attacker;
+    tile.capitalSiegeDays = siegeDays;
+    if (siegeDays < CAPITAL_SIEGE_DAYS) {
+      emit("phase4", "capital_siege", {
+        coord: { x: tile.x, y: tile.y },
+        capitalOwner: tile.capitalOwner,
+        attacker,
+        siegeDays,
+        requiredDays: CAPITAL_SIEGE_DAYS,
+      });
+      continue;
+    }
     tile.capitalCaptured = true;
-    state.players[capturerId]!.capitalsCaptured += 1;
+    state.players[attacker]!.capitalsCaptured += 1;
     emit("phase4", "capital_captured", {
       coord: { x: tile.x, y: tile.y },
       capitalOwner: tile.capitalOwner,
-      capturedBy: capturerId,
+      capturedBy: attacker,
       bonus: CAPITAL_CAPTURE_BONUS,
     });
   }
 
   // --- Phase 5: ECONOMY & PROTOCOLS ---
+  // Redye survivors before recruiting or splitting. Movement, transfers, and combat used the old uniform.
+  for (const [regId, nextUniform] of uniformChanges) {
+    const reg = state.regiments[regId];
+    if (!reg) continue;
+    const diff = uniformDiffCount(reg.uniform, nextUniform);
+    const cost = diff * UNIFORM_WOOL_PER_COMPONENT * reg.soldiers;
+    if (diff === 0 || spendingStock.get(regId)!.wool < cost) continue;
+    spend(reg, "wool", cost);
+    reg.uniform = { ...nextUniform };
+    emit("phase5", "change_uniform", { regimentId: reg.id, uniform: formatUniform(reg.uniform), cost });
+  }
+
   const sortedOrderIds = [...ordersByRegiment.keys()].sort();
   for (const regId of sortedOrderIds) {
     const reg = state.regiments[regId];
@@ -625,18 +707,6 @@ export function resolveTurn(
         reg.strength = weightedAverageStrength(reg.soldiers, reg.strength, count, 10);
         reg.soldiers += count;
         emit("phase5", "recruit", { regimentId: reg.id, count, cost, soldiers: reg.soldiers, strength: reg.strength });
-        break;
-      }
-
-      case "CHANGE_UNIFORM": {
-        const nextUniform = { coat: order.coat, trim: order.trim };
-        const diff = uniformDiffCount(reg.uniform, nextUniform);
-        const cost = diff * UNIFORM_WOOL_PER_COMPONENT * reg.soldiers;
-        if (diff > 0 && stock.wool >= cost) {
-          spend(reg, "wool", cost);
-          reg.uniform = nextUniform;
-          emit("phase5", "change_uniform", { regimentId: reg.id, uniform: formatUniform(nextUniform), cost });
-        }
         break;
       }
 
@@ -727,41 +797,6 @@ export function resolveTurn(
         existing.focus = tiers.focus;
         existing.attack = tiers.attack;
         emit("phase5", "patch_protocol", { regimentId: reg.id, protocolId: existing.id, version: existing.version });
-        break;
-      }
-
-      case "ADOPT_PROTOCOL": {
-        const deduped = [...new Set(order.protocol_ids)];
-        if (!deduped.every(id => player.knownProtocolIds.includes(id) && getLibraryProtocol(state, id))) {
-          break;
-        }
-        const fixedProtocols: Record<string, Protocol> = {};
-        try {
-          for (const { protocol_id: id, version } of order.fixed_versions ?? []) {
-            if (!deduped.includes(id) || Object.hasOwn(fixedProtocols, id)) {
-              throw new Error(`Fixed versions must identify distinct protocols in the loadout: ${id}`);
-            }
-            const pinned = reg.fixedProtocols?.[id];
-            const available = pinned?.version === version ? pinned : getLibraryProtocol(prevState, id);
-            if (!prevState.players[player.id]?.knownProtocolIds.includes(id) || available?.version !== version) {
-              throw new Error(`Protocol ${id} version ${version} is not available to fix`);
-            }
-            fixedProtocols[id] = { ...available };
-          }
-          const protos = deduped.map(id => fixedProtocols[id] ?? getLibraryProtocol(state, id)!);
-          validateCombinedLoadout(protos);
-        } catch (err) {
-          emit("phase5", "adopt_protocol_rejected", { regimentId: reg.id, error: (err as Error).message });
-          break;
-        }
-        reg.protocolIds = deduped;
-        if (Object.keys(fixedProtocols).length) reg.fixedProtocols = fixedProtocols;
-        else delete reg.fixedProtocols;
-        emit("phase5", "adopt_protocol", {
-          regimentId: reg.id,
-          protocolIds: deduped,
-          ...(order.fixed_versions?.length ? { fixedVersions: order.fixed_versions } : {}),
-        });
         break;
       }
 

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 import {
   CollectionError,
   collectPlayerTurn,
@@ -27,7 +28,15 @@ const partialUniformJsonSchema = {
 };
 
 function agySubmissionJsonSchema(schema: PlayerTurn["submissionSchema"]): string {
-  const orders = schema.shape.orders.element.options;
+  const orderSchema: z.ZodType = schema.shape.orders.element;
+  const mainOrders = orderSchema instanceof z.ZodDiscriminatedUnion
+    ? orderSchema
+    : orderSchema instanceof z.ZodUnion
+      ? orderSchema.options.find(option => option instanceof z.ZodDiscriminatedUnion)
+      : undefined;
+  ensure(mainOrders instanceof z.ZodDiscriminatedUnion, "Missing main action schema");
+  const orders = mainOrders.options.filter((order): order is z.ZodObject => order instanceof z.ZodObject);
+  const sideOrders = orders.some(order => "adopt_protocol" in order.shape);
   const supportsFixedVersions = orders.some(order => "fixed_versions" in order.shape);
   const separateTransfers = "transfers" in schema.shape;
   const resourceBundle = {
@@ -43,6 +52,23 @@ function agySubmissionJsonSchema(schema: PlayerTurn["submissionSchema"]): string
   const transferTarget = {
     target_regiment_id: { type: "string" },
     target_uniform: { type: "string" },
+  };
+  const protocolIds = { type: "array", items: { type: "string" } };
+  const fixedVersions = {
+    type: "array",
+    items: {
+      type: "object",
+      required: ["protocol_id", "version"],
+      properties: {
+        protocol_id: { type: "string" },
+        version: { type: "integer", minimum: 1 },
+      },
+      additionalProperties: false,
+    },
+  };
+  const uniformColors = {
+    coat: { type: "string", enum: [...COLORS] },
+    trim: { type: "string", enum: [...COLORS] },
   };
   return JSON.stringify({
     type: "object",
@@ -78,38 +104,39 @@ function agySubmissionJsonSchema(schema: PlayerTurn["submissionSchema"]): string
         type: "array",
         items: {
           type: "object",
-          required: ["regiment_id", "action"],
+          required: sideOrders ? ["regiment_id"] : ["regiment_id", "action"],
           properties: {
             regiment_id: { type: "string" },
             ration: { type: "integer", enum: [1, 2, 3] },
             accept_from: { type: "array", items: { type: "string" } },
             action: {
               type: "string",
-              enum: orders.map(order => order.shape.action.value),
+              enum: orders.map(order => (order.shape.action as z.ZodLiteral<string>).value),
             },
             dir: { type: "string", enum: [...DIRECTIONS, "stay"] },
             edge: { type: "string", enum: [...DIRECTIONS] },
             side: { type: "string", enum: ["facing", "own"] },
             count: { type: "integer", minimum: 1, maximum: 10 },
-            coat: { type: "string", enum: [...COLORS] },
-            trim: { type: "string", enum: [...COLORS] },
+            ...(sideOrders ? {
+              adopt_protocol: {
+                type: "object",
+                required: ["protocol_ids"],
+                properties: { protocol_ids: protocolIds, fixed_versions: fixedVersions },
+                additionalProperties: false,
+              },
+              change_uniform: {
+                type: "object",
+                required: ["coat", "trim"],
+                properties: uniformColors,
+                additionalProperties: false,
+              },
+            } : {
+              ...uniformColors,
+              protocol_ids: protocolIds,
+              ...(supportsFixedVersions ? { fixed_versions: fixedVersions } : {}),
+            }),
             name: { type: "string" },
             protocol_id: { type: "string" },
-            protocol_ids: { type: "array", items: { type: "string" } },
-            ...(supportsFixedVersions ? {
-              fixed_versions: {
-                type: "array",
-                items: {
-                  type: "object",
-                  required: ["protocol_id", "version"],
-                  properties: {
-                    protocol_id: { type: "string" },
-                    version: { type: "integer", minimum: 1 },
-                  },
-                  additionalProperties: false,
-                },
-              },
-            } : {}),
             tiers: {
               type: "object",
               properties: {
